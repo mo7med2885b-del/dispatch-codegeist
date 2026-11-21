@@ -105,7 +105,7 @@ async function refreshTeamContext(projectKey, ds, force) {
   const tc = ds.teamContext;
   if (!force && tc && Date.now() - Date.parse(tc.fetchedAt) < TWG_TTL) return ds;
   try {
-    ds.teamContext = await fetchTeamContext(ds.technicians, ds.workOrders.map((w) => w.title));
+    ds.teamContext = await fetchTeamContext(ds.technicians, ds.workOrders.map((w) => w.id));
   } catch (e) {
     ds.teamContext = { ok: false, error: e.message, fetchedAt: new Date().toISOString(), byTech: {} };
   }

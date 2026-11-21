@@ -122,27 +122,22 @@ export function Flags({ flags }) {
 export function ExecuteBar({ plan, onExecute, busy }) {
   const [confirming, setConfirming] = useState(false);
   const changes = plan.moves.length;
-  if (!changes) return null;
+  if (!changes) return <div className="execute-inline"><span className="muted">Nothing to apply: the current assignments already fit every rule.</span></div>;
   return (
-    <div className={`execute-bar ${confirming ? "confirm" : ""}`}>
+    <div className={`execute-inline ${confirming ? 'confirm' : ''}`}>
       {!confirming ? (
-        <div className="row">
-          <div>
-            <strong>Ready to apply "{plan.scenario.label}"?</strong>
-            <div className="muted">{changes} work orders will be reassigned (or created) in Jira, each with a comment explaining why.</div>
-          </div>
-          <div className="spacer" />
-          <button className="btn primary" onClick={() => setConfirming(true)} disabled={busy}>Execute in Jira</button>
-        </div>
+        <>
+          <button className="btn primary" onClick={() => setConfirming(true)} disabled={busy}>Execute {changes} change{changes === 1 ? '' : 's'} in Jira</button>
+          <span className="muted">Reassigns tickets and comments the reason on each. You approve first.</span>
+        </>
       ) : (
-        <div className="row">
-          <strong>Apply {changes} changes in Jira now?</strong>
-          <div className="spacer" />
-          <button className="btn subtle" onClick={() => setConfirming(false)} disabled={busy}>Cancel</button>
+        <>
+          <strong>Apply {changes} change{changes === 1 ? '' : 's'} in Jira now?</strong>
           <button className="btn primary" onClick={() => { setConfirming(false); onExecute(); }} disabled={busy}>
-            {busy && <span className="spinner" />}Yes, execute
+            {busy && <span className="spinner" />}Yes, apply
           </button>
-        </div>
+          <button className="btn subtle" onClick={() => setConfirming(false)} disabled={busy}>Cancel</button>
+        </>
       )}
     </div>
   );

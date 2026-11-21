@@ -33,9 +33,10 @@ export default function App() {
 
   const load = useCallback(async (refresh = false) => {
     const s = await call('getState', { refresh });
-    setServer(s);
-    setNow(Date.now());
+    // React 16 doesn't batch updates after await: set the tree before the data that needs it.
     if (s.ready) setNodes(s.nodes.map(({ id, parentId, label, rules, createdBy, createdAt }) => ({ id, parentId, label, rules, createdBy, createdAt })));
+    setNow(Date.now());
+    setServer(s);
   }, []);
 
   useEffect(() => { load().catch((e) => setFatal(e.message)); }, [load]);
@@ -100,6 +101,7 @@ export default function App() {
     );
   }
 
+  if (!selected || !plan) return <div className="app"><Header /><Skeleton /></div>;
   const root = nodes[0];
   const fmt = (iso) => fmtTime(iso);
 
@@ -196,7 +198,7 @@ export default function App() {
 
       {tab === 'plan' && plan && (
         <>
-          <Hero plan={plan} outNames={dataset.technicians.filter((t) => outIds.includes(t.id)).map((t) => t.name)} />
+          <Hero plan={plan} outNames={dataset.technicians.filter((t) => outIds.includes(t.id)).map((t) => t.name)} action={<ExecuteBar plan={plan} onExecute={execute} busy={busy} />} />
           <div className="section-head">
             <h3>Team today</h3>
             <span className="muted">Click a person to set when they're in, where they can go, and a job limit. The plan updates instantly.</span>
@@ -205,7 +207,6 @@ export default function App() {
           <Flags flags={plan.flags} />
           <Timeline plan={plan} technicians={dataset.technicians} outIds={outIds} onOpen={setPanelTech} />
           <PlanTable plan={plan} technicians={dataset.technicians} />
-          <ExecuteBar plan={plan} onExecute={execute} busy={busy} />
         </>
       )}
 
@@ -275,10 +276,7 @@ function Header({ right }) {
     <div className="header">
       <div className="brand">
         <Logo />
-        <div>
-          <h1>Dispatch</h1>
-          <div className="tagline">Team context in → a decision out → work moves forward.</div>
-        </div>
+        <div className="tagline">Team context in → a decision out → work moves forward.</div>
       </div>
       {right || null}
     </div>

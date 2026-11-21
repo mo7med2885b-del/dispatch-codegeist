@@ -15,7 +15,7 @@ import api from '@forge/api';
 
 const ASSIGNED = `query dispatch_assignedWork($userId: ID!) {
   atlassianUserAssignedJiraWorkItems(userId: $userId, first: 25) {
-    edges { node { __typename ... on JiraWorkItem { id title status { name } } } }
+    edges { node { __typename ... on JiraWorkItem { id key summary resolvedAt status { name } } } }
   }
 }`;
 
@@ -31,8 +31,17 @@ const MAX_OUTSIDE_HOURS = 3;
 
 async function query(q, variables) {
   const res = await api.asUser().requestTeamworkGraph(q, variables);
-  const body = typeof res.json === 'function' ? await res.json() : res;
-  if (body && body.errors && body.errors.length) throw new Error(body.errors.map((e) => e.message).join('; '));
+  const text = typeof res.text === 'function' ? await res.text() : JSON.stringify(res);
+  let body;
+  try { body = JSON.parse(text); } catch (e) { body = null; }
+  if (res.status && res.status >= 400) {
+    console.error('TWG HTTP', res.status, text.slice(0, 500));
+    throw new Error(`Teamwork Graph HTTP ${res.status}: ${text.slice(0, 160)}`);
+  }
+  if (body && body.errors && body.errors.length) {
+    console.error('TWG errors', JSON.stringify(body.errors).slice(0, 500));
+    throw new Error(body.errors.map((e) => e.message).join('; '));
+  }
   return (body && body.data) || {};
 }
 
@@ -40,11 +49,11 @@ const edges = (data, field) => ((data[field] && data[field].edges) || []).map((e
 
 /**
  * @param {Array} technicians dataset technicians
- * @param {Array} ownTitles titles of this space's work orders (not counted as "outside")
+ * @param {Array} ownKeys issue keys of this space's work orders (not counted as "outside")
  * @returns {{ ok, fetchedAt, error?, byTech: { [techId]: { outsideOpenItems, outsideHours, sample, teams } } }}
  */
-export async function fetchTeamContext(technicians, ownTitles = []) {
-  const own = new Set(ownTitles);
+export async function fetchTeamContext(technicians, ownKeys = []) {
+  const own = new Set(ownKeys);
   const byTech = {};
   const errors = [];
   await Promise.all(technicians.filter((t) => t.accountId).map(async (t) => {
@@ -52,10 +61,10 @@ export async function fetchTeamContext(technicians, ownTitles = []) {
     const entry = { outsideOpenItems: 0, outsideHours: 0, sample: [], teams: [] };
     try {
       const items = edges(await query(ASSIGNED, { userId }), 'atlassianUserAssignedJiraWorkItems')
-        .filter((n) => n.__typename === 'JiraWorkItem' && !own.has(n.title) && !(n.status && DONE.test(n.status.name)));
+        .filter((n) => n.__typename === 'JiraWorkItem' && !own.has(n.key) && !n.resolvedAt && !(n.status && DONE.test(n.status.name)));
       entry.outsideOpenItems = items.length;
       entry.outsideHours = Math.min(MAX_OUTSIDE_HOURS, items.length * HOURS_PER_OUTSIDE_ITEM);
-      entry.sample = items.slice(0, 3).map((n) => n.title);
+      entry.sample = items.slice(0, 3).map((n) => `${n.key} ${n.summary || ''}`.trim());
     } catch (e) { errors.push(e.message); }
     try {
       entry.teams = edges(await query(TEAMS, { userId }), 'atlassianUserInTeams')

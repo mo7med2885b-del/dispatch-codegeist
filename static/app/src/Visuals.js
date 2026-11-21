@@ -17,7 +17,7 @@ export function Logo() {
 }
 
 /** One-sentence summary + the before -> after numbers. */
-export function Hero({ plan, outNames }) {
+export function Hero({ plan, outNames, action }) {
   const { before, after } = plan.metrics;
   const moves = plan.moves.length;
   let headline;
@@ -46,6 +46,7 @@ export function Hero({ plan, outNames }) {
         <div className="hero-kicker">{context || 'Today'}</div>
         <div className="hero-headline">{headline}</div>
         <div className="muted">Every rule respected: availability, certifications, location limits and job caps.</div>
+        {action}
       </div>
       <div className="hero-stats">
         {stat('Late jobs', before.late, after.late)}
@@ -84,7 +85,7 @@ export function TeamCards({ technicians, plan, teamContext, rules, chipsFor, onO
             </div>
             {!out && (
               <>
-                <div className="bar"><div className={`bar-fill ${l.overtime > 0 ? 'over' : ''}`} style={{ width: `${pct}%` }} /></div>
+                <div className="bar"><div className={`bar-fill ${l.overtime > 1 ? 'over' : l.overtime > 0 ? 'near' : ''}`} style={{ width: `${pct}%` }} /></div>
                 <div className="muted">{l.jobs} jobs · {l.hours}h of 8h{l.overtime > 0 ? ` · ${l.overtime}h over` : ''}</div>
               </>
             )}

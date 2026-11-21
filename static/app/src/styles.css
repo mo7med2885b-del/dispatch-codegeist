@@ -267,3 +267,11 @@ table.grid tr.row-selected td { background: var(--c-selected); }
 .exp-cell { display: flex; align-items: center; gap: 6px; }
 .exp-bar { height: 8px; border-radius: 4px; background: var(--c-brand); opacity: 0.8; max-width: 80px; }
 .tl-away { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(45deg, transparent, transparent 5px, var(--c-neutral-bg) 5px, var(--c-neutral-bg) 10px); border-radius: 4px; }
+
+/* ---------- v3.1: inline execute, slimmer header ---------- */
+.execute-inline { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 14px; }
+.execute-inline.confirm { background: var(--c-selected); border-radius: 6px; padding: 8px 10px; }
+.bar-fill.near { background: var(--ds-background-warning-bold, #f5cd47); }
+.header { margin-bottom: 12px; align-items: center; }
+.brand .tagline { margin-top: 0; font-weight: 500; }
+.brand svg { width: 28px; height: 28px; }
