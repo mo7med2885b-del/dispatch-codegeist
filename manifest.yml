@@ -1,16 +1,158 @@
 modules:
+  # Main screen: a page inside every Jira Service Management service space's queues
   jiraServiceManagement:queuePage:
-    - key: dispatch-app-hello-world-page
+    - key: dispatch-queue-page
       resource: main
       resolver:
         function: resolver
-      title: Dispatch-app
+      title: Dispatch
+
+  # Rovo agent: understands plain language, calls the deterministic engine, explains
+  rovo:agent:
+    - key: dispatch-agent
+      name: Dispatch
+      description: Re-plans maintenance work orders when people are out or machines fail, explains every assignment, and executes the plan after you approve.
+      prompt: resource:agent-prompts;agent.txt
+      conversationStarters:
+        - What does today's dispatch look like?
+        - What if Omar is out and Compressor #2 fails?
+        - Why did this work order go to that technician?
+      actions:
+        - dispatch-overview
+        - dispatch-simulate
+        - dispatch-explain
+        - dispatch-execute
+
+  # The same actions as tools for any MCP-compatible AI assistant
+  rovo:mcp:
+    - key: dispatch-mcp
+      name: Dispatch
+      tools:
+        - dispatch-overview
+        - dispatch-simulate
+        - dispatch-explain
+        - dispatch-execute
+
+  action:
+    - key: dispatch-overview
+      name: Dispatch overview
+      function: overview
+      actionVerb: GET
+      description: Lists technicians (with certifications), machines, saved what-if scenarios and today's late-job numbers for the maintenance service space. Call this first to learn exact names and scenario ids.
+      inputs:
+        space:
+          title: Service space key
+          type: string
+          required: false
+          description: Optional Jira service space (project) key. Leave empty to use the space where Dispatch data was loaded.
+    - key: dispatch-simulate
+      name: Simulate what-if
+      function: simulate
+      actionVerb: CREATE
+      description: Creates a what-if scenario (a branch of the scenario tree) and returns the engine's best plan for it - late jobs before and after, jobs moved with reasons, and warnings. Use exact names from the overview.
+      inputs:
+        techniciansOut:
+          title: Technicians out
+          type: string
+          required: false
+          description: Comma-separated technician names who are unavailable, e.g. "Omar, Lina".
+        machinesDown:
+          title: Machines that fail
+          type: string
+          required: false
+          description: Comma-separated machine names that break down (each adds an urgent repair job), e.g. "Compressor #2".
+        avoidLocations:
+          title: Location limits
+          type: string
+          required: false
+          description: 'Comma-separated "Name: Building" pairs for technicians who cannot go somewhere, e.g. "Omar: Building B".'
+        maxJobs:
+          title: Job caps
+          type: string
+          required: false
+          description: 'Comma-separated "Name: number" pairs limiting how many jobs someone gets, e.g. "Sara: 3".'
+        parentScenario:
+          title: Parent scenario
+          type: string
+          required: false
+          description: Id or name of the scenario to branch from. Default is "Today" (root).
+        label:
+          title: Scenario name
+          type: string
+          required: false
+          description: Short name for this what-if.
+        space:
+          title: Service space key
+          type: string
+          required: false
+          description: Optional Jira service space (project) key.
+    - key: dispatch-explain
+      name: Explain an assignment
+      function: explain
+      actionVerb: GET
+      description: Explains why a work order is assigned to a technician in a scenario, with the next-best alternatives and their trade-offs.
+      inputs:
+        workOrder:
+          title: Work order
+          type: string
+          required: true
+          description: Work order key (e.g. FAC-12) or machine name.
+        scenario:
+          title: Scenario
+          type: string
+          required: false
+          description: Scenario id or name. Default is "Today".
+        space:
+          title: Service space key
+          type: string
+          required: false
+          description: Optional Jira service space (project) key.
+    - key: dispatch-execute
+      name: Execute dispatch plan
+      function: execute
+      actionVerb: UPDATE
+      description: Applies a scenario's plan in Jira - creates tickets for simulated breakdowns, reassigns moved work orders and comments the reason on each. Only run after the user explicitly approves.
+      inputs:
+        scenario:
+          title: Scenario
+          type: string
+          required: true
+          description: Id or name of the scenario to execute ("Today" to apply the current plan).
+        space:
+          title: Service space key
+          type: string
+          required: false
+          description: Optional Jira service space (project) key.
+
   function:
     - key: resolver
       handler: index.handler
+    - key: overview
+      handler: index.overview
+    - key: simulate
+      handler: index.simulate
+    - key: explain
+      handler: index.explain
+    - key: execute
+      handler: index.execute
+
 resources:
   - key: main
-    path: static/hello-world/build
+    path: static/app/build
+  - key: agent-prompts
+    path: prompts
+
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:jira-user
+    - read:servicedesk-request
+    - storage:app
+  content:
+    styles:
+      - unsafe-inline
+
 app:
   runtime:
     name: nodejs24.x

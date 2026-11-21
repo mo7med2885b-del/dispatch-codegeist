@@ -1,12 +1,41 @@
+/**
+ * Backend for the Dispatch queue page (Custom UI calls these with invoke()).
+ * Every call works on the service space the page is opened in.
+ */
 import Resolver from '@forge/resolver';
+import * as service from './service.js';
 
 const resolver = new Resolver();
 
-resolver.define('getText', (req) => {
-    console.log(req);
+/** The queue page knows which service space (project) it is in. */
+function projectKeyOf(req) {
+  const ext = (req.context && req.context.extension) || {};
+  const p = ext.project || {};
+  const key = p.key || p.id || ext.projectKey || ext.projectId;
+  if (!key) throw new Error('Open Dispatch from a service space queue so it knows which space to plan.');
+  return String(key);
+}
 
-    return 'Hello world!';
-});
+/** Wrap handlers so the UI always gets { ok, data } or { ok:false, error }. */
+const safe = (fn) => async (req) => {
+  try {
+    return { ok: true, data: await fn(req) };
+  } catch (e) {
+    console.error(e);
+    return { ok: false, error: e.message || String(e) };
+  }
+};
+
+resolver.define('getState', safe((req) => service.getState(projectKeyOf(req))));
+resolver.define('seedDemo', safe((req) => service.seedDemo(projectKeyOf(req))));
+resolver.define('resetDemo', safe((req) => service.resetDemo(projectKeyOf(req))));
+resolver.define('runScenario', safe((req) => service.runScenario(projectKeyOf(req), req.payload.scenarioId)));
+resolver.define('createScenario', safe((req) => service.createScenario(projectKeyOf(req), { ...req.payload, createdBy: 'user' })));
+resolver.define('deleteScenario', safe((req) => service.deleteScenario(projectKeyOf(req), req.payload.scenarioId)));
+resolver.define('setTodayRules', safe((req) => service.setTodayRules(projectKeyOf(req), req.payload.rules || [])));
+resolver.define('executeScenario', safe((req) => service.executeScenario(projectKeyOf(req), req.payload.scenarioId, req.context.accountId)));
 
 export const handler = resolver.getDefinitions();
 
+// Rovo agent actions + MCP tools live in actions.js
+export { overview, simulate, explain, execute } from './actions.js';
