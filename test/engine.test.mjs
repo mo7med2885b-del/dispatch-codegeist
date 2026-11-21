@@ -17,3 +17,11 @@ assert.deepStrictEqual(solve(ds, [{ type: 'techOut', techId: 'T2' }], now), r, '
 const techs = Object.fromEntries(ds.technicians.map(t => [t.id, t]));
 for (const j of r.jobs) if (j.toTechId) { assert.notStrictEqual(j.toTechId, 'T2'); assert(techs[j.toTechId].certs.includes(j.machineType), 'cert broken'); }
 console.log('OK: deterministic, hard rules respected');
+// partial day: Sara (T1) arrives 3h late and Omar (T2) leaves after 2h
+const r3 = solve(ds, [{ type: 'techAvailableFrom', techId: 'T1', at: new Date(now + 3 * 3600e3).toISOString() }, { type: 'techLeavesAt', techId: 'T2', at: new Date(now + 2 * 3600e3).toISOString() }], now);
+console.log('partial day :', JSON.stringify(r3.metrics));
+for (const j of r3.jobs) {
+  if (j.toTechId === 'T1') assert(Date.parse(j.start) >= now + 3 * 3600e3, 'started before arrival');
+  if (j.toTechId === 'T2' && !j.late) assert(Date.parse(j.finish) <= now + 2 * 3600e3 + 1, 'finished after leaving');
+}
+console.log('OK: partial-day rules respected');

@@ -69,8 +69,8 @@ function evaluate(ctx, assign) {
   for (const t of ctx.techs) {
     const list = perTech[t.id].slice().sort(jobOrder);
     if (t.maxJobs != null && list.length > t.maxJobs) cost += 100000 * (list.length - t.maxJobs); // hard cap
-    // Start after work this person already has elsewhere (Teamwork Graph context).
-    let time = now + (t.outsideHours || 0) * HOUR;
+    // Start when the person arrives, after work they already have elsewhere (Teamwork Graph context).
+    let time = Math.max(now, t.availableFrom || now) + (t.outsideHours || 0) * HOUR;
     let loc = t.location;
     const locations = new Set();
     for (const job of list) {
@@ -82,8 +82,11 @@ function evaluate(ctx, assign) {
       time = finish;
       loc = job.location;
       locations.add(job.location);
-      const late = finish > job.dueAt;
-      timing[job.id] = { techId: t.id, start, finish, late, exp };
+      // Hard rule: a job must finish before the person leaves. Beyond that it won't get done.
+      const pastLeave = t.leavesAt != null && finish > t.leavesAt;
+      if (pastLeave) cost += W.unassigned + 1000;
+      const late = finish > job.dueAt || pastLeave;
+      timing[job.id] = { techId: t.id, start, finish, late, exp, pastLeave };
       if (late) {
         cost += W.late + (job.criticality === 'critical' ? W.lateCritical : 0);
         cost += ((finish - job.dueAt) / HOUR) * W.latenessPerHour;
@@ -92,7 +95,8 @@ function evaluate(ctx, assign) {
       if (job.currentTechId && job.currentTechId !== t.id) cost += W.moved;
     }
     const hours = (time - now) / HOUR;
-    const overtime = Math.max(0, hours - t.shiftHours);
+    const shiftEnd = t.leavesAt != null ? (t.leavesAt - now) / HOUR : t.shiftHours;
+    const overtime = Math.max(0, hours - Math.min(t.shiftHours, shiftEnd));
     cost += overtime * W.overtimePerHour + hours * W.loadPerHour;
     techLoad[t.id] = { jobs: list.length, hours: Math.round(hours * 10) / 10, overtime: Math.round(overtime * 10) / 10, locations: locations.size, outsideHours: t.outsideHours || 0 };
   }

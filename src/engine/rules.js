@@ -1,14 +1,26 @@
 /**
  * What-if rules. A scenario is just a list of these, applied on top of today's data.
  *
- *   { type: 'techOut', techId }                      technician is unavailable
- *   { type: 'machineDown', machineId }               machine fails -> a new urgent repair job
+ *   { type: 'techOut', techId }                      technician is out all day
+ *   { type: 'techAvailableFrom', techId, at }        technician arrives late (ISO time)
+ *   { type: 'techLeavesAt', techId, at }             technician leaves early (ISO time)
  *   { type: 'techAvoidLocation', techId, location }  technician can't go to that building
  *   { type: 'techMaxJobs', techId, max }             cap on how many jobs a technician gets
+ *   { type: 'machineDown', machineId }               machine fails -> a new urgent repair job
+ *
+ * This file runs on the server AND in the browser (copied into static/app at build).
  */
 const HOUR = 3600 * 1000;
 
-export const RULE_TYPES = ['techOut', 'machineDown', 'techAvoidLocation', 'techMaxJobs'];
+export const RULE_TYPES = ['techOut', 'techAvailableFrom', 'techLeavesAt', 'techAvoidLocation', 'techMaxJobs', 'machineDown'];
+
+/** Rules that describe a person (used to group/replace a technician's settings). */
+export const PERSON_RULES = ['techOut', 'techAvailableFrom', 'techLeavesAt', 'techAvoidLocation', 'techMaxJobs'];
+
+const hhmm = (iso) => {
+  const d = new Date(iso);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
 
 /** Human-readable label for a rule (used in the UI and by the agent). */
 export function describeRule(rule, dataset) {
@@ -16,6 +28,8 @@ export function describeRule(rule, dataset) {
   const machine = (id) => (dataset.machines.find((m) => m.id === id) || {}).name || id;
   switch (rule.type) {
     case 'techOut': return `${tech(rule.techId)} is out`;
+    case 'techAvailableFrom': return `${tech(rule.techId)} arrives at ${hhmm(rule.at)}`;
+    case 'techLeavesAt': return `${tech(rule.techId)} leaves at ${hhmm(rule.at)}`;
     case 'machineDown': return `${machine(rule.machineId)} fails`;
     case 'techAvoidLocation': return `${tech(rule.techId)} can't go to ${rule.location}`;
     case 'techMaxJobs': return `${tech(rule.techId)} max ${rule.max} jobs`;
@@ -32,6 +46,7 @@ export function validateRule(rule, dataset) {
   if (rule.type === 'machineDown' && !hasMachine(rule.machineId)) throw new Error(`Unknown machine: ${rule.machineId}`);
   if (rule.type === 'techMaxJobs' && !(Number.isInteger(rule.max) && rule.max >= 0)) throw new Error('max must be a whole number');
   if (rule.type === 'techAvoidLocation' && !rule.location) throw new Error('location is required');
+  if ((rule.type === 'techAvailableFrom' || rule.type === 'techLeavesAt') && Number.isNaN(Date.parse(rule.at))) throw new Error('a valid time is required');
 }
 
 /** Apply rules to the dataset and return the working sets the solver uses. */
@@ -42,6 +57,8 @@ export function applyRules(dataset, rules, now) {
     avoidLocations: [],
     maxJobs: null,
     shiftHours: t.shiftHours || 8,
+    availableFrom: null, // epoch ms, null = from now
+    leavesAt: null, // epoch ms, null = end of shift
     // Teamwork Graph context: time already taken today by work in other spaces.
     outsideHours: (dataset.teamContext && dataset.teamContext.byTech && dataset.teamContext.byTech[t.id] && dataset.teamContext.byTech[t.id].outsideHours) || 0,
   }));
@@ -66,9 +83,12 @@ export function applyRules(dataset, rules, now) {
     });
 
   for (const rule of rules) {
-    if (rule.type === 'techOut' && byId[rule.techId]) byId[rule.techId].available = false;
-    if (rule.type === 'techAvoidLocation' && byId[rule.techId]) byId[rule.techId].avoidLocations.push(rule.location);
-    if (rule.type === 'techMaxJobs' && byId[rule.techId]) byId[rule.techId].maxJobs = rule.max;
+    const t = byId[rule.techId];
+    if (rule.type === 'techOut' && t) t.available = false;
+    if (rule.type === 'techAvailableFrom' && t) t.availableFrom = Math.max(now, Date.parse(rule.at));
+    if (rule.type === 'techLeavesAt' && t) t.leavesAt = Date.parse(rule.at);
+    if (rule.type === 'techAvoidLocation' && t) t.avoidLocations.push(rule.location);
+    if (rule.type === 'techMaxJobs' && t) t.maxJobs = rule.max;
     if (rule.type === 'machineDown' && machineById[rule.machineId]) {
       const m = machineById[rule.machineId];
       jobs.push({
@@ -84,6 +104,10 @@ export function applyRules(dataset, rules, now) {
         synthetic: true, // simulated job, not a real Jira ticket yet
       });
     }
+  }
+  // Leaving before you can start = not available today.
+  for (const t of techs) {
+    if (t.leavesAt != null && t.leavesAt <= Math.max(now, t.availableFrom || now)) t.available = false;
   }
   return { techs, jobs, machines: dataset.machines };
 }
