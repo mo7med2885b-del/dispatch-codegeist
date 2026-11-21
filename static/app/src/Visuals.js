@@ -57,27 +57,31 @@ export function Hero({ plan, outNames }) {
   );
 }
 
-/** Technician cards: availability toggle, day load, Teamwork Graph context. */
-export function TeamCards({ technicians, plan, teamContext, outIds, onToggle, editable, busy }) {
+/** Technician cards: status chips, day load, Teamwork Graph context. Click opens the person panel. */
+export function TeamCards({ technicians, plan, teamContext, rules, chipsFor, onOpen }) {
   const loads = Object.fromEntries(plan.techLoads.map((l) => [l.techId, l]));
   return (
     <div className="team-grid">
       {technicians.map((t) => {
-        const out = outIds.includes(t.id);
+        const chips = chipsFor(rules, t.id);
+        const out = chips.some((c) => c.kind === 'out');
         const l = loads[t.id] || { jobs: 0, hours: 0, overtime: 0 };
         const pct = Math.min(100, (l.hours / 8) * 100);
         const tc = teamContext && teamContext.byTech ? teamContext.byTech[t.id] : null;
         return (
-          <button key={t.id} className={`tech-card ${out ? 'out' : ''}`} onClick={() => editable && onToggle(t.id)} disabled={!editable || busy} title={editable ? (out ? 'Mark as available' : 'Mark as out today') : ''}>
+          <button key={t.id} className={`tech-card ${out ? 'out' : ''}`} onClick={() => onOpen(t.id)} title="Open to set availability, buildings and job limit">
             <div className="tech-top">
               <span className="avatar">{initials(t.name)}</span>
               <div className="tech-name">
                 <strong>{t.name}</strong>
                 <div className="muted">{t.location}</div>
               </div>
-              <span className={`lozenge ${out ? 'late' : 'ok'}`}>{out ? 'Out' : 'In'}</span>
+              <span className="chev">›</span>
             </div>
-            <div className="tags">{t.certs.map((c) => <span key={c} className="tag">{c}</span>)}</div>
+            <div className="tags">
+              {chips.length === 0 && <span className="status-chip in">Available</span>}
+              {chips.map((c) => <span key={c.text} className={`status-chip ${c.kind}`}>{c.text}</span>)}
+            </div>
             {!out && (
               <>
                 <div className="bar"><div className={`bar-fill ${l.overtime > 0 ? 'over' : ''}`} style={{ width: `${pct}%` }} /></div>
@@ -99,7 +103,7 @@ export function TeamCards({ technicians, plan, teamContext, outIds, onToggle, ed
 }
 
 /** Day timeline: each technician's jobs in order, against their SLA deadlines. */
-export function Timeline({ plan, technicians, outIds }) {
+export function Timeline({ plan, technicians, outIds, onOpen }) {
   const start = Date.parse(plan.now);
   const lastPoint = Math.max(...plan.jobs.filter((j) => j.finish).map((j) => Date.parse(j.finish)), start + 8 * HOUR);
   const end = Math.min(Math.max(lastPoint, start + 9 * HOUR), start + 14 * HOUR);
@@ -125,10 +129,14 @@ export function Timeline({ plan, technicians, outIds }) {
           const jobs = plan.jobs.filter((j) => j.toTechId === t.id);
           const out = outIds.includes(t.id);
           const load = plan.techLoads.find((l) => l.techId === t.id);
+          const from = plan.rules.find((r) => r.type === 'techAvailableFrom' && r.techId === t.id);
+          const until = plan.rules.find((r) => r.type === 'techLeavesAt' && r.techId === t.id);
           return (
             <div key={t.id} className={`tl-row ${out ? 'out' : ''}`}>
-              <div className="tl-name">{t.name}{out && <span className="muted"> · out</span>}</div>
+              <button className="tl-name link-plain" onClick={() => onOpen && onOpen(t.id)}>{t.name}{out && <span className="muted"> · out</span>}</button>
               <div className="tl-track">
+                {from && <div className="tl-away" style={{ left: 0, width: pctOf(Date.parse(from.at)) }} title={`Arrives ${fmtTime(from.at)}`} />}
+                {until && <div className="tl-away" style={{ left: pctOf(Date.parse(until.at)), right: 0 }} title={`Leaves ${fmtTime(until.at)}`} />}
                 {load && load.outsideHours > 0 && (
                   <div className="tl-outside" style={{ left: 0, width: pctOf(start + load.outsideHours * HOUR) }} title="Work in other spaces (Teamwork Graph)" />
                 )}

@@ -115,7 +115,10 @@ async function refreshTeamContext(projectKey, ds, force) {
 
 // ---------------------------------------------------------------- public API
 
-/** Everything the UI needs: data, scenario tree with each node solved. */
+/**
+ * Everything the UI needs. The UI runs the same engine in the browser, so by default
+ * we send raw data and the scenario tree (fast). The agent asks for solved nodes.
+ */
 export async function getState(projectKey, opts = {}) {
   const raw = await store.getDataset(projectKey);
   if (!raw) return { projectKey, ready: false };
@@ -123,18 +126,16 @@ export async function getState(projectKey, opts = {}) {
   const tree = await getTree(projectKey);
   const now = Date.now();
   const nodes = tree.nodes.map((n) => {
+    const base = { ...n, depth: pathTo(tree, n.id).length - 1, ruleLabels: n.rules.map((r) => describeRule(r, ds)) };
+    if (!opts.solveNodes) return base;
     const res = solve(ds, effectiveRules(tree, n.id), now);
-    return {
-      ...n,
-      depth: pathTo(tree, n.id).length - 1,
-      ruleLabels: n.rules.map((r) => describeRule(r, ds)),
-      metrics: res.metrics,
-      flags: res.flags,
-    };
+    return { ...base, metrics: res.metrics, flags: res.flags };
   });
   return {
     projectKey,
     ready: true,
+    serverNow: new Date(now).toISOString(),
+    workOrders: ds.workOrders.filter((w) => w.status !== 'done'),
     technicians: ds.technicians,
     machines: ds.machines,
     openWorkOrders: ds.workOrders.filter((w) => w.status !== 'done').length,

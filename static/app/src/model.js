@@ -1,0 +1,82 @@
+/**
+ * Client-side model: runs the same deterministic engine as the server, in the browser,
+ * so every change re-plans instantly. The server stores rules and executes plans.
+ */
+import { solve } from './engine/solver';
+import { describeRule, PERSON_RULES } from './engine/rules';
+
+export { describeRule, PERSON_RULES };
+
+/** Rules from root down to this node. */
+export function effectiveRules(nodes, id) {
+  const byId = Object.fromEntries(nodes.map((n) => [n.id, n]));
+  const path = [];
+  let n = byId[id];
+  while (n) { path.unshift(n); n = n.parentId ? byId[n.parentId] : null; }
+  return path.flatMap((x) => x.rules);
+}
+
+export function depthOf(nodes, id) {
+  const byId = Object.fromEntries(nodes.map((n) => [n.id, n]));
+  let d = 0;
+  let n = byId[id];
+  while (n && n.parentId) { d++; n = byId[n.parentId]; }
+  return d;
+}
+
+/** Memoizing solver: same rules + same data + same "now" => reuse the result. */
+export function makeSolver(dataset, now) {
+  const cache = new Map();
+  return (rules) => {
+    const key = JSON.stringify(rules);
+    if (!cache.has(key)) cache.set(key, solve(dataset, rules, now));
+    return cache.get(key);
+  };
+}
+
+/** Summarize one person's rules into a simple editable form. */
+export function personSettings(rules, techId, locations) {
+  const mine = rules.filter((r) => r.techId === techId);
+  const from = mine.find((r) => r.type === 'techAvailableFrom');
+  const until = mine.find((r) => r.type === 'techLeavesAt');
+  const max = mine.find((r) => r.type === 'techMaxJobs');
+  const avoid = mine.filter((r) => r.type === 'techAvoidLocation').map((r) => r.location);
+  return {
+    status: mine.some((r) => r.type === 'techOut') ? 'out' : from || until ? 'partial' : 'in',
+    from: from ? from.at : null,
+    until: until ? until.at : null,
+    allowed: locations.filter((l) => !avoid.includes(l)),
+    maxJobs: max ? max.max : null,
+  };
+}
+
+/** Turn the editable form back into engine rules for one person. */
+export function settingsToRules(techId, s, locations) {
+  const rules = [];
+  if (s.status === 'out') return [{ type: 'techOut', techId }];
+  if (s.status === 'partial') {
+    if (s.from) rules.push({ type: 'techAvailableFrom', techId, at: s.from });
+    if (s.until) rules.push({ type: 'techLeavesAt', techId, at: s.until });
+  }
+  for (const l of locations) if (!s.allowed.includes(l)) rules.push({ type: 'techAvoidLocation', techId, location: l });
+  if (s.maxJobs != null && s.maxJobs !== '') rules.push({ type: 'techMaxJobs', techId, max: Number(s.maxJobs) });
+  return rules;
+}
+
+/** Replace one person's rules inside a rule list. */
+export function replacePersonRules(rules, techId, newRules) {
+  return [...rules.filter((r) => !(PERSON_RULES.includes(r.type) && r.techId === techId)), ...newRules];
+}
+
+/** Short status chips for a technician card. */
+export function personChips(rules, techId, fmt) {
+  const chips = [];
+  for (const r of rules.filter((x) => x.techId === techId)) {
+    if (r.type === 'techOut') chips.push({ kind: 'out', text: 'Out today' });
+    if (r.type === 'techAvailableFrom') chips.push({ kind: 'partial', text: `From ${fmt(r.at)}` });
+    if (r.type === 'techLeavesAt') chips.push({ kind: 'partial', text: `Until ${fmt(r.at)}` });
+    if (r.type === 'techAvoidLocation') chips.push({ kind: 'limit', text: `No ${r.location.replace('Building ', 'Bldg ')}` });
+    if (r.type === 'techMaxJobs') chips.push({ kind: 'limit', text: `Max ${r.max} jobs` });
+  }
+  return chips;
+}

@@ -74,6 +74,35 @@ export function TreeCanvas({ nodes, selectedId, onSelect }) {
   );
 }
 
+/** All scenarios side by side, best one marked. Click a row to select it. */
+export function CompareTable({ nodes, selectedId, onSelect }) {
+  if (nodes.length < 2) return null;
+  const score = (n) => n.metrics.after.criticalLate * 1e6 + n.metrics.after.late * 1e3 + n.metrics.after.unassigned * 10 + n.metrics.after.moved;
+  const best = nodes.slice(1).reduce((b, n) => (!b || score(n) < score(b) ? n : b), null);
+  return (
+    <div className="card">
+      <h3>Compare scenarios</h3>
+      <table className="grid">
+        <thead><tr><th>Scenario</th><th>Changes</th><th>Late jobs</th><th>Critical late</th><th>Uncovered</th><th>Jobs moved</th><th>Overtime</th><th>Warnings</th></tr></thead>
+        <tbody>
+          {nodes.map((n) => (
+            <tr key={n.id} className={`clickable ${n.id === selectedId ? 'row-selected' : ''}`} onClick={() => onSelect(n.id)}>
+              <td><strong>{'— '.repeat(n.depth)}{n.label}</strong>{best && n.id === best.id && <span className="lozenge ok" style={{ marginLeft: 6 }}>best</span>}{n.createdBy === 'rovo' && <span className="lozenge ai" style={{ marginLeft: 6 }}>Rovo</span>}</td>
+              <td className="muted">{n.ruleLabels.join(', ') || '-'}</td>
+              <td><span className={n.metrics.after.late ? 'bad' : 'good'}>{n.metrics.after.late}</span></td>
+              <td><span className={n.metrics.after.criticalLate ? 'bad' : 'good'}>{n.metrics.after.criticalLate}</span></td>
+              <td>{n.metrics.after.unassigned}</td>
+              <td>{n.metrics.after.moved}</td>
+              <td>{n.metrics.after.overtimeHours}h</td>
+              <td>{n.flags.length || '-'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 /** Form to add a structured what-if under the selected scenario. */
 export function AddWhatIf({ state, parent, onCreate, busy }) {
   const [type, setType] = useState('techOut');

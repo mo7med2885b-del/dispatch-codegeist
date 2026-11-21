@@ -1,204 +1,271 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { call, askAgent, fmtDay } from './api';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { call, askAgent, fmtDay, fmtTime } from './api';
 import { PlanTable, Flags, ExecuteBar } from './PlanView';
-import { TreeCanvas, AddWhatIf } from './ScenarioTree';
+import { TreeCanvas, AddWhatIf, CompareTable } from './ScenarioTree';
 import { Logo, Hero, TeamCards, Timeline } from './Visuals';
+import TechPanel from './TechPanel';
+import { effectiveRules, depthOf, makeSolver, describeRule, personChips } from './model';
 
 /**
- * Dispatch: Teamwork context in -> a decision out -> work moves forward in Jira.
- * Tabs: Plan (today / selected scenario), What-if tree, Team experience.
+ * Dispatch: team context in -> a decision out -> work moves forward in Jira.
+ * The engine runs here in the browser, so every change re-plans instantly;
+ * changes are saved to the app in the background.
  */
 export default function App() {
-  const [state, setState] = useState(null); // backend getState
-  const [plan, setPlan] = useState(null); // runScenario result for the selected node
+  const [server, setServer] = useState(null); // data from getState
+  const [nodes, setNodes] = useState([]); // scenario tree (local copy, saved in background)
+  const [now, setNow] = useState(Date.now());
   const [selectedId, setSelectedId] = useState('root');
   const [tab, setTab] = useState('plan');
+  const [panelTech, setPanelTech] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState(null); // { kind, text }
+  const [saving, setSaving] = useState(0);
+  const [toast, setToast] = useState(null); // { kind, text }
+  const [fatal, setFatal] = useState(null);
   const [aiText, setAiText] = useState('');
+  const toastTimer = useRef(null);
 
-  const load = useCallback(async (keepSelection = true, refresh = false) => {
+  const notify = (kind, text, ms = 4500) => {
+    setToast({ kind, text });
+    clearTimeout(toastTimer.current);
+    if (ms) toastTimer.current = setTimeout(() => setToast(null), ms);
+  };
+
+  const load = useCallback(async (refresh = false) => {
     const s = await call('getState', { refresh });
-    setState(s);
-    if (!s.ready) return;
-    const id = keepSelection && s.nodes.some((n) => n.id === selectedId) ? selectedId : 'root';
-    setSelectedId(id);
-    setPlan(await call('runScenario', { scenarioId: id }));
-  }, [selectedId]);
-
-  useEffect(() => {
-    // Load once when the page opens.
-    load().catch((e) => setMessage({ kind: 'error', text: e.message }));
+    setServer(s);
+    setNow(Date.now());
+    if (s.ready) setNodes(s.nodes.map(({ id, parentId, label, rules, createdBy, createdAt }) => ({ id, parentId, label, rules, createdBy, createdAt })));
   }, []);
 
-  /** Run an action with a busy flag and a result banner. */
-  const run = async (fn, successText) => {
-    setBusy(true);
-    setMessage(null);
-    try {
-      const out = await fn();
-      if (successText) setMessage({ kind: 'success', text: typeof successText === 'function' ? successText(out) : successText });
-      return out;
-    } catch (e) {
-      setMessage({ kind: 'error', text: e.message });
-      return null;
-    } finally {
-      setBusy(false);
-    }
+  useEffect(() => { load().catch((e) => setFatal(e.message)); }, [load]);
+
+  // ---- local engine
+  const dataset = useMemo(() => (server && server.ready ? {
+    technicians: server.technicians, machines: server.machines, workOrders: server.workOrders,
+    history: server.history, teamContext: server.teamContext,
+  } : null), [server]);
+  const solveRules = useMemo(() => (dataset ? makeSolver(dataset, now) : null), [dataset, now]);
+  const locations = useMemo(() => (dataset ? [...new Set(dataset.machines.map((m) => m.location))].sort() : []), [dataset]);
+
+  const enriched = useMemo(() => {
+    if (!solveRules) return [];
+    return nodes.map((n) => {
+      const res = solveRules(effectiveRules(nodes, n.id));
+      return { ...n, depth: depthOf(nodes, n.id), ruleLabels: n.rules.map((r) => describeRule(r, dataset)), metrics: res.metrics, flags: res.flags };
+    });
+  }, [nodes, solveRules, dataset]);
+
+  const selected = enriched.find((n) => n.id === selectedId) || enriched[0];
+  const plan = useMemo(() => {
+    if (!solveRules || !selected) return null;
+    const res = solveRules(effectiveRules(nodes, selected.id));
+    return { ...res, scenario: { id: selected.id, label: selected.label } };
+  }, [solveRules, nodes, selected]);
+
+  // ---- background save helper
+  const save = async (fn, revert) => {
+    setSaving((x) => x + 1);
+    try { return await fn(); } catch (e) { if (revert) revert(); notify('error', e.message); return null; } finally { setSaving((x) => x - 1); }
   };
 
-  const select = async (id) => {
-    setSelectedId(id);
-    await run(async () => setPlan(await call('runScenario', { scenarioId: id })));
-  };
+  // ---------------------------------------------------------------- loading / errors / onboarding
+  if (fatal) return <div className="app"><Header /><div className="banner error">{fatal}</div></div>;
+  if (!server) return <div className="app"><Header /><Skeleton /></div>;
 
-  if (!state) {
-    return <div className="app center">{message ? <div className="banner error">{message.text}</div> : <><span className="spinner" />Loading Dispatch…</>}</div>;
-  }
-
-  // ---------------------------------------------------------------- onboarding
-  if (!state.ready) {
+  if (!server.ready) {
+    const seed = async () => {
+      setBusy(true);
+      try {
+        const r = await call('seedDemo');
+        await load();
+        notify('success', `Loaded ${r.created} work orders and ${r.technicians} technicians (${r.mappedToUsers} mapped to people on this site).`);
+      } catch (e) { notify('error', e.message, 0); } finally { setBusy(false); }
+    };
     return (
       <div className="app">
-        <Header right={null} />
-        {message && <div className={`banner ${message.kind}`}>{message.text}</div>}
-        <div className="card onboard">
-          <h3>Set up Dispatch in this service space</h3>
-          <p>Dispatch re-plans maintenance work when someone is out or a machine fails. It uses your team's context (certifications, workload, SLA deadlines and repair history) to decide who should take each job, then applies the plan in Jira after you approve.</p>
-          <p>Load the demo maintenance data to try it:</p>
-          <ul>
-            <li>20 open work orders are created as real tickets in this space.</li>
-            <li>6 technicians are mapped to people on this site, with certifications and 4 months of repair history.</li>
-            <li>10 machines in 3 buildings, with criticality levels.</li>
-          </ul>
-          <button className="btn primary" disabled={busy} onClick={() => run(async () => { const r = await call('seedDemo'); await load(false); return r; }, (r) => `Loaded: ${r.created} work orders, ${r.technicians} technicians (${r.mappedToUsers} mapped to people on this site).`)}>
-            {busy && <span className="spinner" />}Load demo maintenance data
-          </button>
+        <Header />
+        <div className="onboard card">
+          <h2>Plan maintenance work in one click</h2>
+          <p>When someone is out or a machine fails, Dispatch re-plans every open work order using your team's context (certifications, workload, SLA deadlines, repair history and Teamwork Graph). Then it applies the plan in Jira after you approve.</p>
+          <div className="onboard-grid">
+            <div><strong>20</strong><span>work orders created as tickets in this space</span></div>
+            <div><strong>6</strong><span>technicians mapped to people on this site</span></div>
+            <div><strong>10</strong><span>machines in 3 buildings, with repair history</span></div>
+          </div>
+          <button className="btn primary lg" disabled={busy} onClick={seed}>{busy && <span className="spinner" />}{busy ? 'Creating work orders…' : 'Load demo maintenance data'}</button>
         </div>
+        <Toast toast={toast} onClose={() => setToast(null)} />
       </div>
     );
   }
 
-  const nodes = state.nodes;
-  const selected = nodes.find((n) => n.id === selectedId) || nodes[0];
   const root = nodes[0];
-  const outIds = root.rules.filter((r) => r.type === 'techOut').map((r) => r.techId);
-  // People out in the plan being shown (Today's + the selected what-if's own changes).
-  const planOutIds = plan ? plan.rules.filter((r) => r.type === 'techOut').map((r) => r.techId) : outIds;
+  const fmt = (iso) => fmtTime(iso);
 
-  const toggleOut = (techId) => run(async () => {
-    const others = root.rules.filter((r) => !(r.type === 'techOut' && r.techId === techId));
-    const rules = outIds.includes(techId) ? others : [...others, { type: 'techOut', techId }];
-    await call('setTodayRules', { rules });
+  // ---------------------------------------------------------------- actions
+  const applyToday = (rules) => {
+    const prev = nodes;
+    setNodes((ns) => ns.map((n) => (n.id === 'root' ? { ...n, rules } : n)));
     setSelectedId('root');
-    await load(false);
-  });
+    setPanelTech(null);
+    save(() => call('setTodayRules', { rules }), () => setNodes(prev));
+  };
 
-  const execute = () => run(async () => {
-    const res = await call('executeScenario', { scenarioId: selected.id });
-    await load(false);
-    return res;
-  }, (res) => {
-    const ok = res.results.filter((r) => r.ok).length;
-    const failed = res.results.length - ok;
-    return `Executed "${res.scenario}": ${ok} work orders updated in Jira${failed ? `, ${failed} failed` : ''}. Late jobs ${res.metrics.before.late} → ${res.metrics.after.late}.`;
-  });
+  const createBranch = async (payload) => {
+    const node = await save(() => call('createScenario', payload));
+    if (!node) return;
+    setNodes((ns) => [...ns, node]);
+    setSelectedId(node.id);
+    notify('success', `What-if "${node.label}" added.`);
+  };
 
-  const createScenario = (payload) => run(async () => {
-    const node = await call('createScenario', payload);
-    await load(true);
-    await select(node.id);
-  });
+  const tryPersonWhatIf = (personRules) => {
+    if (!personRules.length) { notify('info', 'Set an option (out, partial day, buildings or job limit) to try it as a what-if.'); return; }
+    setPanelTech(null);
+    createBranch({ parentId: selected.id, rules: personRules });
+  };
 
-  const removeScenario = () => run(async () => {
-    await call('deleteScenario', { scenarioId: selected.id });
+  const removeScenario = (id) => {
+    const prev = nodes;
+    const drop = new Set([id]);
+    let grew = true;
+    while (grew) { grew = false; for (const n of nodes) if (n.parentId && drop.has(n.parentId) && !drop.has(n.id)) { drop.add(n.id); grew = true; } }
+    setNodes((ns) => ns.filter((n) => !drop.has(n.id)));
     setSelectedId('root');
-    await load(false);
-  }, 'Scenario removed.');
+    save(() => call('deleteScenario', { scenarioId: id }), () => setNodes(prev));
+  };
+
+  const execute = async () => {
+    setBusy(true);
+    try {
+      const res = await call('executeScenario', { scenarioId: selected.id });
+      await load();
+      setSelectedId('root');
+      const ok = res.results.filter((r) => r.ok).length;
+      const failed = res.results.length - ok;
+      notify(failed ? 'warning' : 'success', `Applied "${res.scenario}" in Jira: ${ok} work orders updated${failed ? `, ${failed} failed` : ''}. Late jobs ${res.metrics.before.late} → ${res.metrics.after.late}.`, 8000);
+    } catch (e) { notify('error', e.message, 0); } finally { setBusy(false); }
+  };
+
+  const refresh = async () => {
+    setBusy(true);
+    try { await load(true); notify('info', 'Updated from Jira and Teamwork Graph.'); } catch (e) { notify('error', e.message); } finally { setBusy(false); }
+  };
 
   const editWithAi = async () => {
     const prompt = `In Dispatch, branch from the scenario "${selected.label}" (id ${selected.id}) and simulate: ${aiText.trim()}. Then summarize the plan.`;
     const opened = await askAgent(prompt);
-    setMessage(opened
-      ? { kind: 'info', text: 'Rovo is creating the branch. Click Refresh when it is done to see it in the tree.' }
-      : { kind: 'warning', text: `Open Rovo chat, choose the Dispatch agent and paste: ${prompt}` });
+    if (opened) notify('info', 'Rovo is creating the branch. Click Refresh when it is done.', 8000);
+    else notify('warning', `Open Rovo chat, pick the Dispatch agent and paste: ${prompt}`, 0);
   };
+
+  const planRules = plan ? plan.rules : [];
+  const outIds = planRules.filter((r) => r.type === 'techOut').map((r) => r.techId);
+  const panelPerson = panelTech && dataset.technicians.find((t) => t.id === panelTech);
 
   return (
     <div className="app">
-      <Header
-        right={
-          <div className="row">
-            <TwgPill tc={state.teamContext} />
-            <button className="btn discovery" onClick={() => askAgent('What does today\'s dispatch look like?')}>Ask Dispatch agent</button>
-            <button className="btn" onClick={() => run(() => load(true, true))} disabled={busy}>{busy && <span className="spinner" />}Refresh</button>
-          </div>
-        }
-      />
-      {message && <div className={`banner ${message.kind}`}>{message.text}</div>}
-      {state.lastExecution && (
-        <div className="banner info">
-          Last executed: <strong>{state.lastExecution.scenario}</strong> on {fmtDay(state.lastExecution.at)}. Late jobs {state.lastExecution.lateBefore} → {state.lastExecution.lateAfter}, {state.lastExecution.changed} work orders updated.
+      <Header right={
+        <div className="row">
+          <span className={`save-state ${saving ? 'on' : ''}`}>{saving ? 'Saving…' : 'All changes saved'}</span>
+          <TwgPill tc={server.teamContext} />
+          <button className="btn discovery" onClick={() => askAgent("What does today's dispatch look like?")}>Ask Dispatch agent</button>
+          <button className="btn" onClick={refresh} disabled={busy}>{busy && <span className="spinner" />}Refresh</button>
+        </div>
+      } />
+
+      {server.lastExecution && (
+        <div className="banner info subtle-banner">
+          Last applied: <strong>{server.lastExecution.scenario}</strong>, {fmtDay(server.lastExecution.at)}. Late jobs {server.lastExecution.lateBefore} → {server.lastExecution.lateAfter}, {server.lastExecution.changed} work orders updated.
         </div>
       )}
 
       <div className="tabs">
         <button className={`tab ${tab === 'plan' ? 'active' : ''}`} onClick={() => setTab('plan')}>Plan</button>
-        <button className={`tab ${tab === 'tree' ? 'active' : ''}`} onClick={() => setTab('tree')}>What-if tree ({nodes.length})</button>
+        <button className={`tab ${tab === 'tree' ? 'active' : ''}`} onClick={() => setTab('tree')}>What-if scenarios <span className="count">{nodes.length - 1}</span></button>
         <button className={`tab ${tab === 'team' ? 'active' : ''}`} onClick={() => setTab('team')}>Team experience</button>
+        <div className="spacer" />
+        {selected.id !== 'root' && (
+          <div className="scope-chip">
+            Viewing what-if: <strong>{selected.label}</strong>
+            <button className="link" onClick={() => setSelectedId('root')}>back to Today</button>
+          </div>
+        )}
       </div>
 
       {tab === 'plan' && plan && (
         <>
-          {selected.id !== 'root' && (
-            <div className="banner info row">
-              Showing what-if: <strong>{selected.label}</strong> ({selected.ruleLabels.join(', ')})
-              <div className="spacer" />
-              <button className="btn subtle" onClick={() => select('root')}>Back to Today</button>
-            </div>
-          )}
-          <Hero plan={plan} outNames={state.technicians.filter((t) => planOutIds.includes(t.id)).map((t) => t.name)} />
-          {selected.id === 'root' && <div className="muted" style={{ marginBottom: 8 }}>Click a technician to mark them out today. Dispatch re-plans instantly.</div>}
-          <TeamCards technicians={state.technicians} plan={plan} teamContext={state.teamContext} outIds={planOutIds} onToggle={toggleOut} editable={selected.id === 'root'} busy={busy} />
+          <Hero plan={plan} outNames={dataset.technicians.filter((t) => outIds.includes(t.id)).map((t) => t.name)} />
+          <div className="section-head">
+            <h3>Team today</h3>
+            <span className="muted">Click a person to set when they're in, where they can go, and a job limit. The plan updates instantly.</span>
+          </div>
+          <TeamCards technicians={dataset.technicians} plan={plan} teamContext={server.teamContext} rules={planRules} chipsFor={(rules, id) => personChips(rules, id, fmt)} onOpen={setPanelTech} />
           <Flags flags={plan.flags} />
+          <Timeline plan={plan} technicians={dataset.technicians} outIds={outIds} onOpen={setPanelTech} />
+          <PlanTable plan={plan} technicians={dataset.technicians} />
           <ExecuteBar plan={plan} onExecute={execute} busy={busy} />
-          <Timeline plan={plan} technicians={state.technicians} outIds={planOutIds} />
-          <PlanTable plan={plan} technicians={state.technicians} />
         </>
       )}
 
       {tab === 'tree' && (
-        <div className="tree-layout">
-          <TreeCanvas nodes={nodes} selectedId={selected.id} onSelect={select} />
-          <div>
-            <div className="card">
-              <h3>{selected.label}</h3>
-              <div className="muted">{selected.id === 'root' ? 'Today, with the real-world changes you set on the Plan tab.' : `Created by ${selected.createdBy === 'rovo' ? 'Rovo' : 'you'}`}</div>
-              {selected.ruleLabels.length > 0 && <ul className="flags" style={{ marginTop: 8 }}>{selected.ruleLabels.map((l) => <li key={l}>{l}</li>)}</ul>}
-              <div style={{ marginTop: 8 }}>
-                Late jobs <strong>{selected.metrics.before.late} → {selected.metrics.after.late}</strong>, critical {selected.metrics.before.criticalLate} → {selected.metrics.after.criticalLate}, {selected.metrics.after.moved} moved
+        <>
+          <div className="tree-layout">
+            <TreeCanvas nodes={enriched} selectedId={selected.id} onSelect={setSelectedId} />
+            <div>
+              <div className="card">
+                <div className="row"><h3 style={{ margin: 0 }}>{selected.label}</h3><div className="spacer" />{selected.createdBy === 'rovo' && <span className="lozenge ai">Rovo</span>}</div>
+                <div className="muted">{selected.id === 'root' ? "Today, including the real-world changes set on the Plan tab." : `Created by ${selected.createdBy === 'rovo' ? 'Rovo' : 'you'}`}</div>
+                {selected.ruleLabels.length > 0 && <ul className="flags" style={{ marginTop: 8 }}>{selected.ruleLabels.map((l) => <li key={l}>{l}</li>)}</ul>}
+                <div className="mini-stats">
+                  <div><span>Late</span><strong className={selected.metrics.after.late ? 'bad' : 'good'}>{selected.metrics.before.late} → {selected.metrics.after.late}</strong></div>
+                  <div><span>Critical</span><strong className={selected.metrics.after.criticalLate ? 'bad' : 'good'}>{selected.metrics.before.criticalLate} → {selected.metrics.after.criticalLate}</strong></div>
+                  <div><span>Moved</span><strong>{selected.metrics.after.moved}</strong></div>
+                </div>
+                <div className="row" style={{ marginTop: 12 }}>
+                  <button className="btn primary" onClick={() => setTab('plan')}>Open plan</button>
+                  {selected.id !== 'root' && <button className="btn danger" onClick={() => removeScenario(selected.id)}>Delete</button>}
+                </div>
               </div>
-              <div className="row" style={{ marginTop: 12 }}>
-                <button className="btn primary" onClick={() => setTab('plan')}>Open plan</button>
-                {selected.id !== 'root' && <button className="btn danger" onClick={removeScenario} disabled={busy}>Delete</button>}
+              <div className="card">
+                <h3>Add a what-if</h3>
+                <AddWhatIf state={{ technicians: dataset.technicians, machines: dataset.machines, nodes: enriched, limits: server.limits }} parent={selected} onCreate={createBranch} busy={!!saving} />
               </div>
-            </div>
-            <div className="card">
-              <h3>Add a what-if</h3>
-              <AddWhatIf state={state} parent={selected} onCreate={createScenario} busy={busy} />
-            </div>
-            <div className="card">
-              <h3>Edit with AI</h3>
-              <div className="form">
-                <textarea placeholder={'e.g. "Omar also can\'t go to Building B, and Sara can take at most 3 jobs"'} value={aiText} onChange={(e) => setAiText(e.target.value)} />
-                <button className="btn discovery" disabled={!aiText.trim()} onClick={editWithAi}>Ask Rovo to branch from here</button>
+              <div className="card">
+                <h3>Edit with AI</h3>
+                <div className="form">
+                  <textarea placeholder={'e.g. "Omar also can\'t go to Building B, and Sara takes at most 3 jobs"'} value={aiText} onChange={(e) => setAiText(e.target.value)} />
+                  <button className="btn discovery" disabled={!aiText.trim()} onClick={editWithAi}>Ask Rovo to branch from here</button>
+                </div>
               </div>
             </div>
           </div>
-        </div>
+          <CompareTable nodes={enriched} selectedId={selected.id} onSelect={(id) => { setSelectedId(id); }} />
+        </>
       )}
 
-      {tab === 'team' && <TeamView state={state} />}
+      {tab === 'team' && <TeamView dataset={dataset} historyCount={server.historyCount} />}
+
+      {panelPerson && (
+        <TechPanel
+          key={`${panelPerson.id}-${selected.id}`}
+          tech={panelPerson}
+          baseRules={selected.id === 'root' ? root.rules : []}
+          locations={locations}
+          now={now}
+          solveRules={(r) => solveRules(selected.id === 'root' ? r : [...effectiveRules(nodes, selected.id), ...r])}
+          currentPlan={plan}
+          history={dataset.history}
+          teamContext={server.teamContext}
+          canEditToday={selected.id === 'root'}
+          onApply={applyToday}
+          onTryWhatIf={tryPersonWhatIf}
+          onClose={() => setPanelTech(null)}
+          busy={!!saving}
+        />
+      )}
+      <Toast toast={toast} onClose={() => setToast(null)} />
     </div>
   );
 }
@@ -213,7 +280,27 @@ function Header({ right }) {
           <div className="tagline">Team context in → a decision out → work moves forward.</div>
         </div>
       </div>
-      {right}
+      {right || null}
+    </div>
+  );
+}
+
+function Skeleton() {
+  return (
+    <div className="skeleton">
+      <div className="sk sk-hero" />
+      <div className="sk-row">{[0, 1, 2, 3, 4, 5].map((i) => <div key={i} className="sk sk-card" />)}</div>
+      <div className="sk sk-block" />
+    </div>
+  );
+}
+
+function Toast({ toast, onClose }) {
+  if (!toast) return null;
+  return (
+    <div className={`toast ${toast.kind}`} role="status">
+      <span>{toast.text}</span>
+      <button className="btn subtle icon" onClick={onClose} aria-label="Dismiss">✕</button>
     </div>
   );
 }
@@ -231,27 +318,33 @@ function TwgPill({ tc }) {
 }
 
 /** Experience on each machine type, learned from repair history. A matching aid, not a rating. */
-function TeamView({ state }) {
-  const types = [...new Set(state.machines.map((m) => m.type))];
-  const count = (techId, type) => state.history.filter((h) => h.techId === techId && h.machineType === type).length;
+function TeamView({ dataset, historyCount }) {
+  const types = [...new Set(dataset.machines.map((m) => m.type))];
+  const count = (techId, type) => dataset.history.filter((h) => h.techId === techId && h.machineType === type).length;
+  const max = Math.max(1, ...dataset.technicians.flatMap((t) => types.map((ty) => count(t.id, ty))));
   return (
     <div className="card">
       <h3>Experience on each machine type</h3>
-      <div className="muted" style={{ marginBottom: 8 }}>
-        Learned from {state.historyCount} past repairs (completed work orders keep adding to it). Dispatch uses this to match each job to the people who know that machine. It is a matching aid, not a rating.
+      <div className="muted" style={{ marginBottom: 12 }}>
+        Learned from {historyCount} past repairs, and every completed work order adds to it. Dispatch uses this to match each job to people who know that machine.
       </div>
-      <table className="grid">
-        <thead><tr><th>Technician</th><th>Home building</th>{types.map((t) => <th key={t}>{t}</th>)}</tr></thead>
+      <table className="grid exp">
+        <thead><tr><th>Technician</th><th>Home</th>{types.map((t) => <th key={t}>{t}</th>)}</tr></thead>
         <tbody>
-          {state.technicians.map((t) => (
+          {dataset.technicians.map((t) => (
             <tr key={t.id}>
-              <td><strong>{t.name}</strong>{!t.accountId && <div className="muted">demo person (not a site user)</div>}</td>
+              <td><strong>{t.name}</strong>{!t.accountId && <div className="muted">demo person</div>}</td>
               <td>{t.location}</td>
-              {types.map((type) => (
-                <td key={type}>
-                  {t.certs.includes(type) ? <><span className="lozenge ok">certified</span><div className="muted">{count(t.id, type)} repairs</div></> : <span className="muted">-</span>}
-                </td>
-              ))}
+              {types.map((type) => {
+                const c = count(t.id, type);
+                return (
+                  <td key={type}>
+                    {t.certs.includes(type) ? (
+                      <div className="exp-cell"><div className="exp-bar" style={{ width: `${Math.max(8, (c / max) * 100)}%` }} /><span>{c}</span></div>
+                    ) : <span className="muted">not certified</span>}
+                  </td>
+                );
+              })}
             </tr>
           ))}
         </tbody>

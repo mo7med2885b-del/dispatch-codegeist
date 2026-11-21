@@ -124,7 +124,7 @@ export function ExecuteBar({ plan, onExecute, busy }) {
   const changes = plan.moves.length;
   if (!changes) return null;
   return (
-    <div className={`card ${confirming ? 'confirm' : ''}`}>
+    <div className={`execute-bar ${confirming ? "confirm" : ""}`}>
       {!confirming ? (
         <div className="row">
           <div>

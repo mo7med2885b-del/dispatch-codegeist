@@ -60,7 +60,7 @@ const fail = (e) => ({ ok: false, error: e.message || String(e) });
 export async function overview(payload) {
   try {
     const projectKey = await projectFor(payload);
-    const state = await service.getState(projectKey);
+    const state = await service.getState(projectKey, { solveNodes: true });
     if (!state.ready) return { ok: false, error: 'Dispatch data not loaded in this space yet.' };
     return {
       ok: true,
