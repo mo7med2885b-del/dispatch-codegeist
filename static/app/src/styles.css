@@ -275,3 +275,5 @@ table.grid tr.row-selected td { background: var(--c-selected); }
 .header { margin-bottom: 12px; align-items: center; }
 .brand .tagline { margin-top: 0; font-weight: 500; }
 .brand svg { width: 28px; height: 28px; }
+.tech-card { align-content: start; }
+.tech-card .tags { align-items: flex-start; }

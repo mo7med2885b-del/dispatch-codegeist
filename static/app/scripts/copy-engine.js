@@ -9,3 +9,5 @@ for (const f of fs.readdirSync(from).filter((f) => f.endsWith('.js'))) {
   fs.copyFileSync(path.join(from, f), path.join(to, f));
 }
 console.log('engine copied to UI');
+// Demo dataset generator too (used only by the local preview mock on localhost).
+fs.copyFileSync(path.join(__dirname, '..', '..', '..', 'src', 'data', 'seed.js'), path.join(to, 'seed.js'));

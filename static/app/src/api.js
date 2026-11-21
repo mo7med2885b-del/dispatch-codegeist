@@ -1,7 +1,9 @@
 import { invoke, rovo, router } from '@forge/bridge';
+import { isLocal, mockCall } from './mock';
 
 /** Call a backend resolver; throws with a readable message on failure. */
 export async function call(name, payload = {}) {
+  if (isLocal) return mockCall(name, payload);
   const res = await invoke(name, payload);
   if (!res || !res.ok) throw new Error(res ? res.error : 'No response from Dispatch backend');
   return res.data;
