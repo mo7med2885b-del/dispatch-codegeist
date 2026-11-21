@@ -42,6 +42,8 @@ export function applyRules(dataset, rules, now) {
     avoidLocations: [],
     maxJobs: null,
     shiftHours: t.shiftHours || 8,
+    // Teamwork Graph context: time already taken today by work in other spaces.
+    outsideHours: (dataset.teamContext && dataset.teamContext.byTech && dataset.teamContext.byTech[t.id] && dataset.teamContext.byTech[t.id].outsideHours) || 0,
   }));
   const byId = Object.fromEntries(techs.map((t) => [t.id, t]));
   const machineById = Object.fromEntries(dataset.machines.map((m) => [m.id, m]));

@@ -65,7 +65,16 @@ export async function overview(payload) {
     return {
       ok: true,
       space: projectKey,
-      technicians: state.technicians.map((t) => ({ id: t.id, name: t.name, certifiedFor: t.certs, homeBuilding: t.location })),
+      technicians: state.technicians.map((t) => {
+        const tc = (state.teamContext && state.teamContext.byTech && state.teamContext.byTech[t.id]) || null;
+        return {
+          id: t.id, name: t.name, certifiedFor: t.certs, homeBuilding: t.location,
+          // Teamwork Graph context
+          teams: tc ? tc.teams : [],
+          openWorkInOtherSpaces: tc ? tc.outsideOpenItems : null,
+        };
+      }),
+      teamworkGraph: state.teamContext ? { connected: !!state.teamContext.ok, fetchedAt: state.teamContext.fetchedAt, note: state.teamContext.error || null } : null,
       machines: state.machines.map((m) => ({ id: m.id, name: m.name, type: m.type, criticality: m.criticality, building: m.location })),
       scenarios: state.nodes.map((n) => ({ id: n.id, label: n.label, parent: n.parentId, changes: n.ruleLabels, lateBefore: n.metrics.before.late, lateAfter: n.metrics.after.late, jobsMoved: n.metrics.after.moved })),
       openWorkOrders: state.openWorkOrders,

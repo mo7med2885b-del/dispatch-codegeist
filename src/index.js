@@ -26,7 +26,7 @@ const safe = (fn) => async (req) => {
   }
 };
 
-resolver.define('getState', safe((req) => service.getState(projectKeyOf(req))));
+resolver.define('getState', safe((req) => service.getState(projectKeyOf(req), { refresh: !!(req.payload && req.payload.refresh) })));
 resolver.define('seedDemo', safe((req) => service.seedDemo(projectKeyOf(req))));
 resolver.define('resetDemo', safe((req) => service.resetDemo(projectKeyOf(req))));
 resolver.define('runScenario', safe((req) => service.runScenario(projectKeyOf(req), req.payload.scenarioId)));

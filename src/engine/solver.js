@@ -69,7 +69,8 @@ function evaluate(ctx, assign) {
   for (const t of ctx.techs) {
     const list = perTech[t.id].slice().sort(jobOrder);
     if (t.maxJobs != null && list.length > t.maxJobs) cost += 100000 * (list.length - t.maxJobs); // hard cap
-    let time = now;
+    // Start after work this person already has elsewhere (Teamwork Graph context).
+    let time = now + (t.outsideHours || 0) * HOUR;
     let loc = t.location;
     const locations = new Set();
     for (const job of list) {
@@ -93,7 +94,7 @@ function evaluate(ctx, assign) {
     const hours = (time - now) / HOUR;
     const overtime = Math.max(0, hours - t.shiftHours);
     cost += overtime * W.overtimePerHour + hours * W.loadPerHour;
-    techLoad[t.id] = { jobs: list.length, hours: Math.round(hours * 10) / 10, overtime: Math.round(overtime * 10) / 10, locations: locations.size };
+    techLoad[t.id] = { jobs: list.length, hours: Math.round(hours * 10) / 10, overtime: Math.round(overtime * 10) / 10, locations: locations.size, outsideHours: t.outsideHours || 0 };
   }
   for (const job of unassigned) {
     cost += W.unassigned + (job.criticality === 'critical' ? W.unassignedCritical : 0);
@@ -203,7 +204,7 @@ export function solve(dataset, rules = [], now = Date.now()) {
         const from = techById[job.currentTechId];
         if (from && !from.available) reason.unshift(`${from.name} unavailable`);
       }
-      void t;
+      if (t.outsideHours > 0) reason.push(`${t.outsideHours}h of other-space work counted (Teamwork Graph)`);
     } else {
       for (const t of ctx.techs) {
         const el = eligibility(job, t);

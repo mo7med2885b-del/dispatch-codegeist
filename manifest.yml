@@ -149,6 +149,10 @@ permissions:
     - read:jira-user
     - read:servicedesk-request
     - storage:app
+    # Teamwork Graph (Forge Preview): technicians' work across spaces + their teams
+    - read:graph:issue:jira
+    - read:graph:user:atlassian
+    - read:graph:team:atlassian
   content:
     styles:
       - unsafe-inline

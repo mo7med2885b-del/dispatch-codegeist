@@ -8,7 +8,9 @@ import { describeRule, validateRule } from './engine/rules.js';
 import { buildDemoDataset } from './data/seed.js';
 import * as jira from './data/jira.js';
 import * as store from './data/store.js';
+import { fetchTeamContext } from './data/twg.js';
 
+const TWG_TTL = 10 * 60 * 1000; // refresh Teamwork Graph context every 10 minutes (or on demand)
 const MAX_DEPTH = 2; // root -> what-if -> what-if
 const MAX_CHILDREN = 3;
 
@@ -95,13 +97,29 @@ async function syncFromJira(projectKey, ds) {
   return ds;
 }
 
+/**
+ * Teamwork Graph: each technician's open work in other spaces and their teams.
+ * Cached on the dataset so every plan in a session uses the same context (deterministic).
+ */
+async function refreshTeamContext(projectKey, ds, force) {
+  const tc = ds.teamContext;
+  if (!force && tc && Date.now() - Date.parse(tc.fetchedAt) < TWG_TTL) return ds;
+  try {
+    ds.teamContext = await fetchTeamContext(ds.technicians, ds.workOrders.map((w) => w.title));
+  } catch (e) {
+    ds.teamContext = { ok: false, error: e.message, fetchedAt: new Date().toISOString(), byTech: {} };
+  }
+  await store.saveDataset(projectKey, ds);
+  return ds;
+}
+
 // ---------------------------------------------------------------- public API
 
 /** Everything the UI needs: data, scenario tree with each node solved. */
-export async function getState(projectKey) {
+export async function getState(projectKey, opts = {}) {
   const raw = await store.getDataset(projectKey);
   if (!raw) return { projectKey, ready: false };
-  const ds = await syncFromJira(projectKey, raw);
+  const ds = await refreshTeamContext(projectKey, await syncFromJira(projectKey, raw), !!opts.refresh);
   const tree = await getTree(projectKey);
   const now = Date.now();
   const nodes = tree.nodes.map((n) => {
@@ -123,6 +141,7 @@ export async function getState(projectKey) {
     historyCount: ds.history.length,
     history: ds.history,
     nodes,
+    teamContext: ds.teamContext || null,
     lastExecution: tree.lastExecution,
     limits: { maxDepth: MAX_DEPTH, maxChildren: MAX_CHILDREN },
   };
