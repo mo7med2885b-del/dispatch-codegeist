@@ -1,0 +1,160 @@
+import React from 'react';
+import { fmtTime } from './api';
+
+const HOUR = 3600 * 1000;
+const initials = (name) => name.split(/\s+/).map((p) => p[0]).join('').slice(0, 2).toUpperCase();
+
+/** Small brand mark: a route with a decision point. */
+export function Logo() {
+  return (
+    <svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">
+      <rect width="36" height="36" rx="8" fill="var(--c-brand)" />
+      <path d="M8 26 C14 26 14 10 20 10 L28 10" stroke="var(--c-on-brand)" strokeWidth="3" fill="none" strokeLinecap="round" />
+      <path d="M20 10 C24 10 24 26 28 26" stroke="var(--c-on-brand)" strokeWidth="3" fill="none" strokeLinecap="round" opacity="0.55" />
+      <circle cx="8" cy="26" r="3" fill="var(--c-on-brand)" />
+    </svg>
+  );
+}
+
+/** One-sentence summary + the before -> after numbers. */
+export function Hero({ plan, outNames }) {
+  const { before, after } = plan.metrics;
+  const moves = plan.moves.length;
+  let headline;
+  if (before.late > 0 && after.late === 0) headline = `Every job back on time with ${moves} change${moves === 1 ? '' : 's'}.`;
+  else if (after.late < before.late) headline = `Late jobs cut from ${before.late} to ${after.late} with ${moves} change${moves === 1 ? '' : 's'}.`;
+  else if (moves === 0) headline = 'On track. No changes needed.';
+  else headline = `${moves} change${moves === 1 ? '' : 's'} to balance the day; ${after.late} job${after.late === 1 ? '' : 's'} can't make the SLA.`;
+  const context = [
+    outNames.length ? `${outNames.join(', ')} out` : null,
+    plan.scenario && plan.scenario.id !== 'root' ? `what-if: ${plan.scenario.label}` : null,
+  ].filter(Boolean).join(' · ');
+
+  const stat = (label, b, a) => (
+    <div className="stat">
+      <div className="stat-label">{label}</div>
+      <div className="stat-value">
+        <span className={b > 0 ? 'bad' : 'good'}>{b}</span>
+        <span className="arrow">→</span>
+        <span className={a > 0 ? 'bad' : 'good'}>{a}</span>
+      </div>
+    </div>
+  );
+  return (
+    <div className="hero">
+      <div className="hero-text">
+        <div className="hero-kicker">{context || 'Today'}</div>
+        <div className="hero-headline">{headline}</div>
+        <div className="muted">Every rule respected: availability, certifications, location limits and job caps.</div>
+      </div>
+      <div className="hero-stats">
+        {stat('Late jobs', before.late, after.late)}
+        {stat('Critical late', before.criticalLate, after.criticalLate)}
+        {stat('Uncovered', before.unassigned, after.unassigned)}
+        <div className="stat"><div className="stat-label">Jobs moved</div><div className="stat-value">{after.moved}</div></div>
+      </div>
+    </div>
+  );
+}
+
+/** Technician cards: availability toggle, day load, Teamwork Graph context. */
+export function TeamCards({ technicians, plan, teamContext, outIds, onToggle, editable, busy }) {
+  const loads = Object.fromEntries(plan.techLoads.map((l) => [l.techId, l]));
+  return (
+    <div className="team-grid">
+      {technicians.map((t) => {
+        const out = outIds.includes(t.id);
+        const l = loads[t.id] || { jobs: 0, hours: 0, overtime: 0 };
+        const pct = Math.min(100, (l.hours / 8) * 100);
+        const tc = teamContext && teamContext.byTech ? teamContext.byTech[t.id] : null;
+        return (
+          <button key={t.id} className={`tech-card ${out ? 'out' : ''}`} onClick={() => editable && onToggle(t.id)} disabled={!editable || busy} title={editable ? (out ? 'Mark as available' : 'Mark as out today') : ''}>
+            <div className="tech-top">
+              <span className="avatar">{initials(t.name)}</span>
+              <div className="tech-name">
+                <strong>{t.name}</strong>
+                <div className="muted">{t.location}</div>
+              </div>
+              <span className={`lozenge ${out ? 'late' : 'ok'}`}>{out ? 'Out' : 'In'}</span>
+            </div>
+            <div className="tags">{t.certs.map((c) => <span key={c} className="tag">{c}</span>)}</div>
+            {!out && (
+              <>
+                <div className="bar"><div className={`bar-fill ${l.overtime > 0 ? 'over' : ''}`} style={{ width: `${pct}%` }} /></div>
+                <div className="muted">{l.jobs} jobs · {l.hours}h of 8h{l.overtime > 0 ? ` · ${l.overtime}h over` : ''}</div>
+              </>
+            )}
+            {tc && (tc.outsideOpenItems > 0 || tc.teams.length > 0) && (
+              <div className="twg-line" title={tc.sample && tc.sample.length ? `Elsewhere: ${tc.sample.join('; ')}` : ''}>
+                {tc.outsideOpenItems > 0 ? `+${tc.outsideOpenItems} open items in other spaces` : ''}
+                {tc.outsideOpenItems > 0 && tc.teams.length ? ' · ' : ''}
+                {tc.teams.join(', ')}
+              </div>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Day timeline: each technician's jobs in order, against their SLA deadlines. */
+export function Timeline({ plan, technicians, outIds }) {
+  const start = Date.parse(plan.now);
+  const lastPoint = Math.max(...plan.jobs.filter((j) => j.finish).map((j) => Date.parse(j.finish)), start + 8 * HOUR);
+  const end = Math.min(Math.max(lastPoint, start + 9 * HOUR), start + 14 * HOUR);
+  const span = end - start;
+  const pctOf = (ms) => `${Math.max(0, Math.min(100, ((ms - start) / span) * 100))}%`;
+  const hours = [];
+  for (let h = 0; h <= Math.floor(span / HOUR); h += 2) hours.push(start + h * HOUR);
+  const uncovered = plan.jobs.filter((j) => !j.toTechId);
+
+  return (
+    <div className="card">
+      <div className="row"><h3 style={{ margin: 0 }}>Today's timeline</h3><div className="spacer" />
+        <span className="legend"><i className="sw critical" />critical <i className="sw high" />high <i className="sw normal" />normal <i className="sw late-sw" />late <i className="sw moved-sw" />moved</span>
+      </div>
+      <div className="tl">
+        <div className="tl-axis">
+          <div className="tl-name" />
+          <div className="tl-track">
+            {hours.map((h) => <span key={h} className="tl-tick" style={{ left: pctOf(h) }}>{fmtTime(new Date(h).toISOString())}</span>)}
+          </div>
+        </div>
+        {technicians.map((t) => {
+          const jobs = plan.jobs.filter((j) => j.toTechId === t.id);
+          const out = outIds.includes(t.id);
+          const load = plan.techLoads.find((l) => l.techId === t.id);
+          return (
+            <div key={t.id} className={`tl-row ${out ? 'out' : ''}`}>
+              <div className="tl-name">{t.name}{out && <span className="muted"> · out</span>}</div>
+              <div className="tl-track">
+                {load && load.outsideHours > 0 && (
+                  <div className="tl-outside" style={{ left: 0, width: pctOf(start + load.outsideHours * HOUR) }} title="Work in other spaces (Teamwork Graph)" />
+                )}
+                {jobs.map((j) => {
+                  const s = Date.parse(j.start), f = Date.parse(j.finish);
+                  return (
+                    <div key={j.id} className={`tl-job ${j.criticality} ${j.late ? 'late' : ''} ${j.moved ? 'moved' : ''}`}
+                      style={{ left: pctOf(s), width: `calc(${pctOf(f)} - ${pctOf(s)})` }}
+                      title={`${j.id} · ${j.machineName}\n${fmtTime(j.start)}–${fmtTime(j.finish)} · SLA ${fmtTime(j.dueAt)}\n${j.reason}`}>
+                      <span>{j.machineName}</span>
+                    </div>
+                  );
+                })}
+                {jobs.map((j) => <span key={`d-${j.id}`} className={`tl-due ${j.late ? 'late' : ''}`} style={{ left: pctOf(Date.parse(j.dueAt)) }} />)}
+              </div>
+            </div>
+          );
+        })}
+        {uncovered.length > 0 && (
+          <div className="tl-row">
+            <div className="tl-name bad">No one eligible</div>
+            <div className="tl-track tl-uncovered">{uncovered.map((j) => <span key={j.id} className="lozenge late">{j.machineName}</span>)}</div>
+          </div>
+        )}
+      </div>
+      <div className="muted">Blocks are repair jobs in the order each person works them; ticks are SLA deadlines. Hover a block for the reason.</div>
+    </div>
+  );
+}

@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { call, askAgent, fmtDay } from './api';
-import { Metrics, Availability, PlanTable, Flags, ExecuteBar } from './PlanView';
+import { PlanTable, Flags, ExecuteBar } from './PlanView';
 import { TreeCanvas, AddWhatIf } from './ScenarioTree';
+import { Logo, Hero, TeamCards, Timeline } from './Visuals';
 
 /**
  * Dispatch: Teamwork context in -> a decision out -> work moves forward in Jira.
@@ -16,8 +17,8 @@ export default function App() {
   const [message, setMessage] = useState(null); // { kind, text }
   const [aiText, setAiText] = useState('');
 
-  const load = useCallback(async (keepSelection = true) => {
-    const s = await call('getState');
+  const load = useCallback(async (keepSelection = true, refresh = false) => {
+    const s = await call('getState', { refresh });
     setState(s);
     if (!s.ready) return;
     const id = keepSelection && s.nodes.some((n) => n.id === selectedId) ? selectedId : 'root';
@@ -59,7 +60,7 @@ export default function App() {
   if (!state.ready) {
     return (
       <div className="app">
-        <Header />
+        <Header right={null} />
         {message && <div className={`banner ${message.kind}`}>{message.text}</div>}
         <div className="card onboard">
           <h3>Set up Dispatch in this service space</h3>
@@ -82,6 +83,8 @@ export default function App() {
   const selected = nodes.find((n) => n.id === selectedId) || nodes[0];
   const root = nodes[0];
   const outIds = root.rules.filter((r) => r.type === 'techOut').map((r) => r.techId);
+  // People out in the plan being shown (Today's + the selected what-if's own changes).
+  const planOutIds = plan ? plan.rules.filter((r) => r.type === 'techOut').map((r) => r.techId) : outIds;
 
   const toggleOut = (techId) => run(async () => {
     const others = root.rules.filter((r) => !(r.type === 'techOut' && r.techId === techId));
@@ -126,8 +129,9 @@ export default function App() {
       <Header
         right={
           <div className="row">
+            <TwgPill tc={state.teamContext} />
             <button className="btn discovery" onClick={() => askAgent('What does today\'s dispatch look like?')}>Ask Dispatch agent</button>
-            <button className="btn" onClick={() => run(() => load(true))} disabled={busy}>{busy && <span className="spinner" />}Refresh</button>
+            <button className="btn" onClick={() => run(() => load(true, true))} disabled={busy}>{busy && <span className="spinner" />}Refresh</button>
           </div>
         }
       />
@@ -153,10 +157,12 @@ export default function App() {
               <button className="btn subtle" onClick={() => select('root')}>Back to Today</button>
             </div>
           )}
-          {selected.id === 'root' && <Availability technicians={state.technicians} outIds={outIds} onToggle={toggleOut} disabled={busy} />}
-          <Metrics metrics={plan.metrics} />
+          <Hero plan={plan} outNames={state.technicians.filter((t) => planOutIds.includes(t.id)).map((t) => t.name)} />
+          {selected.id === 'root' && <div className="muted" style={{ marginBottom: 8 }}>Click a technician to mark them out today. Dispatch re-plans instantly.</div>}
+          <TeamCards technicians={state.technicians} plan={plan} teamContext={state.teamContext} outIds={planOutIds} onToggle={toggleOut} editable={selected.id === 'root'} busy={busy} />
           <Flags flags={plan.flags} />
           <ExecuteBar plan={plan} onExecute={execute} busy={busy} />
+          <Timeline plan={plan} technicians={state.technicians} outIds={planOutIds} />
           <PlanTable plan={plan} technicians={state.technicians} />
         </>
       )}
@@ -200,12 +206,27 @@ export default function App() {
 function Header({ right }) {
   return (
     <div className="header">
-      <div>
-        <h1>Dispatch</h1>
-        <div className="tagline">Team context in → a decision out → work moves forward.</div>
+      <div className="brand">
+        <Logo />
+        <div>
+          <h1>Dispatch</h1>
+          <div className="tagline">Team context in → a decision out → work moves forward.</div>
+        </div>
       </div>
       {right}
     </div>
+  );
+}
+
+/** Shows whether Teamwork Graph context is feeding the plan. */
+function TwgPill({ tc }) {
+  if (!tc) return null;
+  const people = tc.byTech ? Object.keys(tc.byTech).length : 0;
+  const on = tc.ok && people > 0;
+  return (
+    <span className={`pill ${on ? 'on' : 'off'}`} title={tc.error || `Updated ${fmtDay(tc.fetchedAt)}`}>
+      <span className="dot" />Teamwork Graph {on ? `· ${people} people` : '· unavailable'}
+    </span>
   );
 }
 
