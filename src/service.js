@@ -122,12 +122,23 @@ async function refreshTeamContext(projectKey, ds, force) {
 async function refreshSla(projectKey, ds, force) {
   const settings = ds.settings || {};
   for (const w of ds.workOrders) if (w.demoDueAt == null) w.demoDueAt = w.dueAt;
+  // Demo day: due times are relative to when the demo "day" started. After 12 hours,
+  // restart the day (shift every open demo due time forward by the same amount), so the
+  // story ("this morning, 5 jobs at risk") stays true whenever someone opens the app.
+  const anchor = ds.demoAnchor ? Date.parse(ds.demoAnchor) : Date.parse(ds.createdAt || new Date().toISOString());
+  const age = Date.now() - anchor;
+  let changed = false;
+  if (age > 12 * 3600 * 1000) {
+    for (const w of ds.workOrders) if (w.status !== 'done') w.demoDueAt += age;
+    ds.demoAnchor = new Date().toISOString();
+    changed = true;
+  }
   if (settings.slaSource !== 'jsm') {
-    let changed = false;
-    for (const w of ds.workOrders) if (w.slaSource === 'jsm') { w.dueAt = w.demoDueAt; w.slaSource = 'demo'; changed = true; }
+    for (const w of ds.workOrders) if (w.slaSource === 'jsm' || w.dueAt !== w.demoDueAt) { w.dueAt = w.demoDueAt; w.slaSource = 'demo'; changed = true; }
     if (changed) await store.saveDataset(projectKey, ds);
     return ds;
   }
+  if (changed) await store.saveDataset(projectKey, ds);
   if (!force && ds.slaFetchedAt && Date.now() - Date.parse(ds.slaFetchedAt) < TWG_TTL) return ds;
   const open = ds.workOrders.filter((w) => w.status !== 'done' && !String(w.id).startsWith('WO-'));
   let found = 0;
