@@ -269,7 +269,9 @@ export async function executeScenario(projectKey, scenarioRef, actorAccountId) {
       await jira.addComment(key, [`${header}: assigned to ${to ? to.name : 'nobody (no eligible technician)'}.`, `Why: ${softReason(j.reason)}.`]);
       const wo = ds.workOrders.find((w) => w.id === key);
       if (wo) { wo.assigneeTechId = j.toTechId; wo.assignedAt = new Date().toISOString(); }
-      results.push({ key, to: to ? to.name : null, ok: true });
+      // Remember the previous owner so the change can be undone.
+      const from = techById[j.fromTechId];
+      results.push({ key, to: to ? to.name : null, ok: true, created: !!j.synthetic, fromTechId: j.fromTechId || null, fromAccountId: from ? from.accountId || null : null });
     } catch (e) {
       results.push({ key: j.id, ok: false, error: e.message });
     }
@@ -283,9 +285,43 @@ export async function executeScenario(projectKey, scenarioRef, actorAccountId) {
     at: new Date().toISOString(), scenario: node.label, by: actorAccountId || null,
     lateBefore: plan.metrics.before.late, lateAfter: plan.metrics.after.late,
     changed: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length,
+    undoable: true,
+    previousTodayRules: tree.nodes[0].rules,
+    changes: results.filter((r) => r.ok).map(({ key, created, fromTechId, fromAccountId }) => ({ key, created, fromTechId, fromAccountId })),
   };
   await store.saveScenarios(projectKey, fresh);
   return { scenario: node.label, metrics: plan.metrics, results };
+}
+
+/**
+ * Undo the last Execute: give every changed work order back to its previous owner
+ * (tickets the plan created are unassigned, not deleted) and comment on each.
+ */
+export async function undoLastExecution(projectKey) {
+  const ds = await requireDataset(projectKey);
+  const tree = await getTree(projectKey);
+  const last = tree.lastExecution;
+  if (!last || !last.undoable || !last.changes) throw new Error('There is no applied plan to undo.');
+  const techById = Object.fromEntries(ds.technicians.map((t) => [t.id, t]));
+  const results = [];
+  await inBatches(last.changes, 6, async (c) => {
+    try {
+      const backTo = c.created ? null : c.fromAccountId;
+      await jira.assignIssue(c.key, backTo); // null = unassigned
+      const name = !c.created && c.fromTechId && techById[c.fromTechId] ? techById[c.fromTechId].name : 'unassigned';
+      await jira.addComment(c.key, [`Dispatch undo of "${last.scenario}": returned to ${name}.`]);
+      const wo = ds.workOrders.find((w) => w.id === c.key);
+      if (wo) wo.assigneeTechId = c.created ? null : c.fromTechId;
+      results.push({ key: c.key, ok: true });
+    } catch (e) {
+      results.push({ key: c.key, ok: false, error: e.message });
+    }
+  });
+  await store.saveDataset(projectKey, ds);
+  tree.nodes[0].rules = last.previousTodayRules || [];
+  tree.lastExecution = { ...last, undoable: false, undoneAt: new Date().toISOString() };
+  await store.saveScenarios(projectKey, tree);
+  return { scenario: last.scenario, restored: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length, results };
 }
 
 // ---------------------------------------------------------------- name lookups (for the agent)

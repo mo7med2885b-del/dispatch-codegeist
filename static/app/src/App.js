@@ -23,6 +23,7 @@ export default function App() {
   const [toast, setToast] = useState(null); // { kind, text }
   const [fatal, setFatal] = useState(null);
   const [aiText, setAiText] = useState('');
+  const [confirmUndo, setConfirmUndo] = useState(false);
   const toastTimer = useRef(null);
 
   const notify = (kind, text, ms = 4500) => {
@@ -150,6 +151,16 @@ export default function App() {
     } catch (e) { notify('error', e.message, 0); } finally { setBusy(false); }
   };
 
+  const undo = async () => {
+    setBusy(true);
+    try {
+      const res = await call('undoLastExecution');
+      await load();
+      setSelectedId('root');
+      notify(res.failed ? 'warning' : 'success', `Undid "${res.scenario}": ${res.restored} work orders returned to their previous owners${res.failed ? `, ${res.failed} failed` : ''}.`, 8000);
+    } catch (e) { notify('error', e.message, 0); } finally { setBusy(false); setConfirmUndo(false); }
+  };
+
   const refresh = async () => {
     setBusy(true);
     try { await load(true); notify('info', 'Updated from Jira and Teamwork Graph.'); } catch (e) { notify('error', e.message); } finally { setBusy(false); }
@@ -178,8 +189,20 @@ export default function App() {
       } />
 
       {server.lastExecution && (
-        <div className="banner info subtle-banner">
-          Last applied: <strong>{server.lastExecution.scenario}</strong>, {fmtDay(server.lastExecution.at)}. Late jobs {server.lastExecution.lateBefore} → {server.lastExecution.lateAfter}, {server.lastExecution.changed} work orders updated.
+        <div className="banner info subtle-banner row">
+          <span>
+            {server.lastExecution.undoneAt ? 'Undone: ' : 'Last applied: '}
+            <strong>{server.lastExecution.scenario}</strong>, {fmtDay(server.lastExecution.undoneAt || server.lastExecution.at)}.
+            {!server.lastExecution.undoneAt && ` Late jobs ${server.lastExecution.lateBefore} → ${server.lastExecution.lateAfter}, ${server.lastExecution.changed} work orders updated.`}
+          </span>
+          <div className="spacer" />
+          {server.lastExecution.undoable && (confirmUndo ? (
+            <>
+              <strong>Return {server.lastExecution.changes.length} work orders to their previous owners?</strong>
+              <button className="btn primary" onClick={undo} disabled={busy}>{busy && <span className="spinner" />}Yes, undo</button>
+              <button className="btn subtle" onClick={() => setConfirmUndo(false)} disabled={busy}>Cancel</button>
+            </>
+          ) : <button className="btn" onClick={() => setConfirmUndo(true)} disabled={busy}>Undo</button>)}
         </div>
       )}
 

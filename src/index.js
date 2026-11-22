@@ -33,6 +33,7 @@ resolver.define('runScenario', safe((req) => service.runScenario(projectKeyOf(re
 resolver.define('createScenario', safe((req) => service.createScenario(projectKeyOf(req), { ...req.payload, createdBy: 'user' })));
 resolver.define('deleteScenario', safe((req) => service.deleteScenario(projectKeyOf(req), req.payload.scenarioId)));
 resolver.define('setTodayRules', safe((req) => service.setTodayRules(projectKeyOf(req), req.payload.rules || [])));
+resolver.define('undoLastExecution', safe((req) => service.undoLastExecution(projectKeyOf(req))));
 resolver.define('executeScenario', safe((req) => service.executeScenario(projectKeyOf(req), req.payload.scenarioId, req.context.accountId)));
 
 export const handler = resolver.getDefinitions();

@@ -60,8 +60,9 @@ export async function createIssue({ projectKey, issueTypeId, summary, descriptio
   return created.key;
 }
 
+/** Assign an issue; accountId null unassigns it. */
 export async function assignIssue(issueKey, accountId) {
-  return call('PUT', route`/rest/api/3/issue/${issueKey}/assignee`, { accountId });
+  return call('PUT', route`/rest/api/3/issue/${issueKey}/assignee`, { accountId: accountId || null });
 }
 
 export async function addComment(issueKey, lines) {
