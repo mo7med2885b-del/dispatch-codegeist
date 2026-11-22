@@ -4,6 +4,7 @@ import { PlanTable, Flags, ExecuteBar } from './PlanView';
 import { TreeCanvas, AddWhatIf, CompareTable } from './ScenarioTree';
 import { Logo, Hero, TeamCards, Timeline } from './Visuals';
 import TechPanel from './TechPanel';
+import SetupView from './SetupView';
 import { effectiveRules, depthOf, makeSolver, describeRule, personChips } from './model';
 
 /**
@@ -182,6 +183,7 @@ export default function App() {
       <Header right={
         <div className="row">
           <span className={`save-state ${saving ? 'on' : ''}`}>{saving ? 'Saving…' : 'All changes saved'}</span>
+          <span className={`pill ${server.settings && server.settings.slaSource === 'jsm' ? 'on' : ''}`} title="Change in Setup"><span className="dot" />SLAs · {server.settings && server.settings.slaSource === 'jsm' ? `live JSM (${server.sla.found})` : 'demo'}</span>
           <TwgPill tc={server.teamContext} />
           <button className="btn discovery" onClick={() => askAgent("What does today's dispatch look like?")}>Ask Dispatch agent</button>
           <button className="btn" onClick={refresh} disabled={busy}>{busy && <span className="spinner" />}Refresh</button>
@@ -210,6 +212,7 @@ export default function App() {
         <button className={`tab ${tab === 'plan' ? 'active' : ''}`} onClick={() => setTab('plan')}>Plan</button>
         <button className={`tab ${tab === 'tree' ? 'active' : ''}`} onClick={() => setTab('tree')}>What-if scenarios <span className="count">{nodes.length - 1}</span></button>
         <button className={`tab ${tab === 'team' ? 'active' : ''}`} onClick={() => setTab('team')}>Team experience</button>
+        <button className={`tab ${tab === 'setup' ? 'active' : ''}`} onClick={() => setTab('setup')}>Setup</button>
         <div className="spacer" />
         {selected.id !== 'root' && (
           <div className="scope-chip">
@@ -270,6 +273,8 @@ export default function App() {
       )}
 
       {tab === 'team' && <TeamView dataset={dataset} historyCount={server.historyCount} />}
+
+      {tab === 'setup' && <SetupView key={JSON.stringify([server.technicians, server.machines, server.settings])} server={server} onSaved={() => load(true)} notify={notify} />}
 
       {panelPerson && (
         <TechPanel

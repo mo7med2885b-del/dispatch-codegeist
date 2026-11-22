@@ -33,10 +33,12 @@ resolver.define('runScenario', safe((req) => service.runScenario(projectKeyOf(re
 resolver.define('createScenario', safe((req) => service.createScenario(projectKeyOf(req), { ...req.payload, createdBy: 'user' })));
 resolver.define('deleteScenario', safe((req) => service.deleteScenario(projectKeyOf(req), req.payload.scenarioId)));
 resolver.define('setTodayRules', safe((req) => service.setTodayRules(projectKeyOf(req), req.payload.rules || [])));
+resolver.define('updateSetup', safe((req) => service.updateSetup(projectKeyOf(req), req.payload || {})));
+resolver.define('listAssignableUsers', safe((req) => service.listAssignableUsers(projectKeyOf(req))));
 resolver.define('undoLastExecution', safe((req) => service.undoLastExecution(projectKeyOf(req))));
 resolver.define('executeScenario', safe((req) => service.executeScenario(projectKeyOf(req), req.payload.scenarioId, req.context.accountId)));
 
 export const handler = resolver.getDefinitions();
 
 // Rovo agent actions + MCP tools live in actions.js
-export { overview, simulate, explain, execute } from './actions.js';
+export { overview, simulate, explain, execute, undo } from './actions.js';

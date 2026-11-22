@@ -124,6 +124,8 @@ export function buildDemoDataset(users = [], now = Date.now()) {
       criticality: m.criticality,
       estHours: est,
       dueAt: now + dueIn * HOUR,
+      demoDueAt: now + dueIn * HOUR,
+      slaSource: 'demo',
       status: 'open',
       assigneeTechId: `T${techIdx + 1}`,
     };

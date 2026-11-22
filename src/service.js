@@ -113,6 +113,37 @@ async function refreshTeamContext(projectKey, ds, force) {
   return ds;
 }
 
+/**
+ * SLA due times. Setting "demo": the due times set with the demo data.
+ * Setting "jsm": read each work order's live JSM SLA (time to resolution, or the
+ * first SLA with an ongoing cycle) and use its breach time; fall back to the
+ * demo time when a ticket has no running SLA. Cached like the graph context.
+ */
+async function refreshSla(projectKey, ds, force) {
+  const settings = ds.settings || {};
+  for (const w of ds.workOrders) if (w.demoDueAt == null) w.demoDueAt = w.dueAt;
+  if (settings.slaSource !== 'jsm') {
+    let changed = false;
+    for (const w of ds.workOrders) if (w.slaSource === 'jsm') { w.dueAt = w.demoDueAt; w.slaSource = 'demo'; changed = true; }
+    if (changed) await store.saveDataset(projectKey, ds);
+    return ds;
+  }
+  if (!force && ds.slaFetchedAt && Date.now() - Date.parse(ds.slaFetchedAt) < TWG_TTL) return ds;
+  const open = ds.workOrders.filter((w) => w.status !== 'done' && !String(w.id).startsWith('WO-'));
+  let found = 0;
+  await inBatches(open, 6, async (w) => {
+    const sla = await jira.getSla(w.id);
+    const metrics = (sla && sla.values) || [];
+    const pick = metrics.find((m) => /resolution/i.test(m.name) && m.ongoingCycle) || metrics.find((m) => m.ongoingCycle);
+    const breach = pick && pick.ongoingCycle && pick.ongoingCycle.breachTime && pick.ongoingCycle.breachTime.epochMillis;
+    if (breach) { w.dueAt = breach; w.slaSource = 'jsm'; w.slaName = pick.name; found++; } else { w.dueAt = w.demoDueAt; w.slaSource = 'demo'; }
+  });
+  ds.slaFetchedAt = new Date().toISOString();
+  ds.slaFound = found;
+  await store.saveDataset(projectKey, ds);
+  return ds;
+}
+
 // ---------------------------------------------------------------- public API
 
 /**
@@ -122,7 +153,9 @@ async function refreshTeamContext(projectKey, ds, force) {
 export async function getState(projectKey, opts = {}) {
   const raw = await store.getDataset(projectKey);
   if (!raw) return { projectKey, ready: false };
-  const ds = await refreshTeamContext(projectKey, await syncFromJira(projectKey, raw), !!opts.refresh);
+  const synced = await syncFromJira(projectKey, raw);
+  const withSla = await refreshSla(projectKey, synced, !!opts.refresh);
+  const ds = await refreshTeamContext(projectKey, withSla, !!opts.refresh);
   const tree = await getTree(projectKey);
   const now = Date.now();
   const nodes = tree.nodes.map((n) => {
@@ -143,6 +176,8 @@ export async function getState(projectKey, opts = {}) {
     history: ds.history,
     nodes,
     teamContext: ds.teamContext || null,
+    settings: { slaSource: 'demo', ...(ds.settings || {}) },
+    sla: { fetchedAt: ds.slaFetchedAt || null, found: ds.slaFound || 0 },
     lastExecution: tree.lastExecution,
     limits: { maxDepth: MAX_DEPTH, maxChildren: MAX_CHILDREN },
   };
@@ -184,6 +219,67 @@ export async function seedDemo(projectKey) {
   await store.saveScenarios(projectKey, newTree());
   await store.setActiveProject(projectKey);
   return { created: ds.workOrders.length, technicians: ds.technicians.length, mappedToUsers: ds.technicians.filter((t) => t.accountId).length };
+}
+
+const MACHINE_TYPES = ['pump', 'compressor', 'conveyor', 'hvac', 'electrical', 'forklift'];
+const CRITICALITY = ['critical', 'high', 'normal'];
+
+/**
+ * Setup: edit technicians (certifications, home building, shift length, linked
+ * Jira user), machines (criticality, building) and the SLA source. Validated here.
+ */
+export async function updateSetup(projectKey, { technicians, machines, settings }) {
+  const ds = await requireDataset(projectKey);
+  const buildings = [...new Set(ds.machines.map((m) => m.location))];
+  if (technicians) {
+    for (const patch of technicians) {
+      const t = ds.technicians.find((x) => x.id === patch.id);
+      if (!t) throw new Error(`Unknown technician ${patch.id}`);
+      if (patch.certs) {
+        if (!patch.certs.length) throw new Error(`${t.name} needs at least one certification`);
+        if (patch.certs.some((c) => !MACHINE_TYPES.includes(c))) throw new Error('Unknown machine type');
+        t.certs = patch.certs;
+      }
+      if (patch.location) { if (!buildings.includes(patch.location)) throw new Error('Unknown building'); t.location = patch.location; }
+      if (patch.shiftHours != null) {
+        const h = Number(patch.shiftHours);
+        if (!(h >= 2 && h <= 12)) throw new Error('Shift must be 2-12 hours');
+        t.shiftHours = h;
+      }
+      if (patch.accountId !== undefined) {
+        if (patch.accountId) {
+          const users = await jira.getAssignableUsers(projectKey);
+          const u = users.find((x) => x.accountId === patch.accountId);
+          if (!u) throw new Error('That person cannot be assigned work in this space');
+          t.accountId = u.accountId;
+          t.name = u.displayName;
+        } else t.accountId = null;
+      }
+    }
+  }
+  if (machines) {
+    for (const patch of machines) {
+      const m = ds.machines.find((x) => x.id === patch.id);
+      if (!m) throw new Error(`Unknown machine ${patch.id}`);
+      if (patch.criticality) { if (!CRITICALITY.includes(patch.criticality)) throw new Error('Unknown criticality'); m.criticality = patch.criticality; }
+      if (patch.location) { if (!buildings.includes(patch.location)) throw new Error('Unknown building'); m.location = patch.location; }
+    }
+    // Open work orders follow their machine's criticality.
+    for (const w of ds.workOrders) { const m = ds.machines.find((x) => x.id === w.machineId); if (m && w.status !== 'done') w.criticality = m.criticality; }
+  }
+  if (settings && settings.slaSource) {
+    if (!['demo', 'jsm'].includes(settings.slaSource)) throw new Error('Unknown SLA source');
+    ds.settings = { ...(ds.settings || {}), slaSource: settings.slaSource };
+    ds.slaFetchedAt = null; // re-read on next load
+  }
+  await store.saveDataset(projectKey, ds);
+  return { ok: true };
+}
+
+/** People on this site who can be linked to a technician. */
+export async function listAssignableUsers(projectKey) {
+  const users = await jira.getAssignableUsers(projectKey);
+  return users.map((u) => ({ accountId: u.accountId, displayName: u.displayName }));
 }
 
 /** Forget Dispatch data for this space (Jira tickets are left untouched). */

@@ -7,6 +7,7 @@
  */
 import * as service from './service.js';
 import * as store from './data/store.js';
+import * as jira from './data/jira.js';
 
 async function projectFor(payload) {
   const ctx = payload.context || {};
@@ -17,10 +18,49 @@ async function projectFor(payload) {
 
 const list = (s) => String(s || '').split(/[,;]| and /i).map((x) => x.trim()).filter(Boolean);
 
+/** Offset (ms) of a timezone at a given instant. */
+function tzOffset(timeZone, at) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    .formatToParts(new Date(at)).filter((p) => p.type !== 'literal').map((p) => [p.type, Number(p.value)]));
+  return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second) - at;
+}
+
+/**
+ * Parse a time said in plain words into an ISO instant, today, in the user's timezone.
+ * Accepts "11:00", "11am", "2:30 pm", "+2h", "in 90 minutes".
+ */
+export function parseTime(text, timeZone, now = Date.now()) {
+  const s = String(text || '').trim().toLowerCase();
+  const rel = s.match(/^(?:\+|in\s+)(\d+(?:\.\d+)?)\s*(h|hours?|m|min|minutes?)$/);
+  if (rel) return new Date(now + Number(rel[1]) * (rel[2].startsWith('h') ? 3600e3 : 60e3)).toISOString();
+  const m = s.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/);
+  if (!m) return null;
+  let h = Number(m[1]);
+  const min = Number(m[2] || 0);
+  if (m[3] === 'pm' && h < 12) h += 12;
+  if (m[3] === 'am' && h === 12) h = 0;
+  if (h > 23 || min > 59) return null;
+  const tz = timeZone || 'UTC';
+  const local = new Date(now + tzOffset(tz, now)); // wall clock in tz, read with UTC getters
+  const guess = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate(), h, min);
+  return new Date(guess - tzOffset(tz, guess)).toISOString();
+}
+
 /** Turn the agent's plain-text inputs into validated engine rules. */
-function parseRules(ds, payload) {
+function parseRules(ds, payload, timeZone) {
   const rules = [];
   const unknown = [];
+  // format: "Sara: 11:00" (arrives) / "Omar: 14:00" (leaves)
+  for (const [field, type] of [['arrivals', 'techAvailableFrom'], ['departures', 'techLeavesAt']]) {
+    for (const pair of list(payload[field])) {
+      const idx = pair.indexOf(':');
+      const who = idx >= 0 ? pair.slice(0, idx).trim() : '';
+      const when = idx >= 0 ? pair.slice(idx + 1).trim() : '';
+      const t = service.findTech(ds, who);
+      const at = parseTime(when, timeZone);
+      if (t && at) rules.push({ type, techId: t.id, at }); else unknown.push(`${field === 'arrivals' ? 'arrival' : 'departure'} "${pair}"`);
+    }
+  }
   for (const name of list(payload.techniciansOut)) {
     const t = service.findTech(ds, name);
     if (t) rules.push({ type: 'techOut', techId: t.id }); else unknown.push(`technician "${name}"`);
@@ -88,9 +128,13 @@ export async function simulate(payload) {
   try {
     const projectKey = await projectFor(payload);
     const ds = await service.requireDataset(projectKey);
-    const { rules, unknown } = parseRules(ds, payload);
-    if (unknown.length) return { ok: false, error: `I could not match: ${unknown.join(', ')}. Use names from the overview.` };
-    if (!rules.length) return { ok: false, error: 'Give at least one change: techniciansOut, machinesDown, avoidLocations or maxJobs.' };
+    let timeZone = 'UTC';
+    if (payload.arrivals || payload.departures) {
+      try { timeZone = (await jira.getMyself()).timeZone || 'UTC'; } catch (e) { /* keep UTC */ }
+    }
+    const { rules, unknown } = parseRules(ds, payload, timeZone);
+    if (unknown.length) return { ok: false, error: `I could not match: ${unknown.join(', ')}. Use names from the overview and times like 11:00 or 2pm.` };
+    if (!rules.length) return { ok: false, error: 'Give at least one change: techniciansOut, arrivals, departures, machinesDown, avoidLocations or maxJobs.' };
     const node = await service.createScenario(projectKey, { parentId: payload.parentScenario || 'root', label: payload.label, rules, createdBy: 'rovo' });
     const plan = await service.runScenario(projectKey, node.id);
     return { ok: true, createdScenarioId: node.id, ...compactPlan(plan) };
@@ -116,5 +160,13 @@ export async function execute(payload) {
     const ctx = payload.context || {};
     const res = await service.executeScenario(projectKey, payload.scenario, ctx.accountId);
     return { ok: true, ...res };
+  } catch (e) { return fail(e); }
+}
+
+/** UPDATE: undo the last executed plan (Rovo asks the user to confirm first). */
+export async function undo(payload) {
+  try {
+    const projectKey = await projectFor(payload);
+    return { ok: true, ...(await service.undoLastExecution(projectKey)) };
   } catch (e) { return fail(e); }
 }

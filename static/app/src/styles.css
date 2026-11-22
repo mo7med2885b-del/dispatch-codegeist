@@ -277,3 +277,11 @@ table.grid tr.row-selected td { background: var(--c-selected); }
 .brand svg { width: 28px; height: 28px; }
 .tech-card { align-content: start; }
 .tech-card .tags { align-items: flex-start; }
+
+/* ---------- setup ---------- */
+.setup-bar { display: flex; gap: 8px; align-items: center; position: sticky; top: 0; z-index: 5; background: var(--c-surface); padding: 8px 0 12px; }
+.input { padding: 4px 8px; border: 2px solid var(--c-border); border-radius: 4px; background: var(--c-surface); color: var(--c-text); font: inherit; }
+.input.narrow { width: 64px; }
+.cert-grid { display: flex; flex-wrap: wrap; gap: 4px; }
+.check-pill.sm { padding: 2px 8px; font-size: 12px; }
+.danger-zone { border-color: var(--c-danger-bg); }

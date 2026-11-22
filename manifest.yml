@@ -16,12 +16,14 @@ modules:
       conversationStarters:
         - What does today's dispatch look like?
         - What if Omar is out and Compressor #2 fails?
+        - Sara arrives at 11:00 and Ali leaves at 2pm. Re-plan the day.
         - Why did this work order go to that technician?
       actions:
         - dispatch-overview
         - dispatch-simulate
         - dispatch-explain
         - dispatch-execute
+        - dispatch-undo
 
   # The same actions as tools for any MCP-compatible AI assistant
   rovo:mcp:
@@ -32,6 +34,7 @@ modules:
         - dispatch-simulate
         - dispatch-explain
         - dispatch-execute
+        - dispatch-undo
 
   action:
     - key: dispatch-overview
@@ -56,6 +59,16 @@ modules:
           type: string
           required: false
           description: Comma-separated technician names who are unavailable, e.g. "Omar, Lina".
+        arrivals:
+          title: Late arrivals
+          type: string
+          required: false
+          description: 'Comma-separated "Name: time" pairs for technicians who arrive late today, e.g. "Sara: 11:00" or "Ali: +2h".'
+        departures:
+          title: Early departures
+          type: string
+          required: false
+          description: 'Comma-separated "Name: time" pairs for technicians who leave early today, e.g. "Omar: 14:00".'
         machinesDown:
           title: Machines that fail
           type: string
@@ -124,6 +137,18 @@ modules:
           required: false
           description: Optional Jira service space (project) key.
 
+    - key: dispatch-undo
+      name: Undo last dispatch plan
+      function: undo
+      actionVerb: UPDATE
+      description: Undoes the last executed plan - returns every changed work order to its previous owner and comments on each. Only run after the user explicitly asks to undo.
+      inputs:
+        space:
+          title: Service space key
+          type: string
+          required: false
+          description: Optional Jira service space (project) key.
+
   function:
     - key: resolver
       handler: index.handler
@@ -135,6 +160,8 @@ modules:
       handler: index.explain
     - key: execute
       handler: index.execute
+    - key: undo
+      handler: index.undo
 
 resources:
   - key: main

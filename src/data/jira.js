@@ -25,6 +25,11 @@ export function adf(lines) {
   };
 }
 
+/** The calling user (used for their timezone). */
+export async function getMyself() {
+  return call('GET', route`/rest/api/3/myself`);
+}
+
 export async function getProject(projectKey) {
   return call('GET', route`/rest/api/3/project/${projectKey}`);
 }
