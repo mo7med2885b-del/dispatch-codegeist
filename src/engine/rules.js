@@ -89,7 +89,8 @@ export function applyRules(dataset, rules, now) {
     if (rule.type === 'techLeavesAt' && t) t.leavesAt = Date.parse(rule.at);
     if (rule.type === 'techAvoidLocation' && t) t.avoidLocations.push(rule.location);
     if (rule.type === 'techMaxJobs' && t) t.maxJobs = rule.max;
-    if (rule.type === 'machineDown' && machineById[rule.machineId]) {
+    // A machine can only fail once: a repeated rule must not add a second breakdown job.
+    if (rule.type === 'machineDown' && machineById[rule.machineId] && !jobs.some((j) => j.id === `NEW-${rule.machineId}`)) {
       const m = machineById[rule.machineId];
       jobs.push({
         id: `NEW-${m.id}`,
