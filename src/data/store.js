@@ -14,6 +14,8 @@ export const saveScenarios = (projectKey, tree) => kvs.set(scKey(projectKey), tr
 export async function clearProject(projectKey) {
   await kvs.delete(dsKey(projectKey));
   await kvs.delete(scKey(projectKey));
+  // Do not leave the agent pointing at a space that no longer has data.
+  if ((await kvs.get('settings:activeProject')) === projectKey) await kvs.delete('settings:activeProject');
 }
 
 /** The space the Rovo agent / MCP tools work on when none is given. */

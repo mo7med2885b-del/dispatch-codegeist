@@ -4,6 +4,22 @@
  */
 import api, { route } from '@forge/api';
 
+/** Plain-language reason for a failed Jira call (no stack traces, no raw HTML). */
+export function jiraErrorMessage(status, text) {
+  let detail = '';
+  try {
+    const j = JSON.parse(text);
+    detail = [].concat(j.errorMessages || [], Object.values(j.errors || {})).filter(Boolean).join('; ');
+  } catch (e) { /* not JSON */ }
+  const d = detail ? ` ${detail.slice(0, 160)}` : '';
+  if (status === 401) return 'Jira did not accept the sign-in (401). Open Dispatch in Jira once, approve access, then try again.';
+  if (status === 403) return `Jira says you do not have permission for this (403).${d} Ask a space admin for access.`;
+  if (status === 404) return `Jira could not find that issue or space (404).${d} It may have been deleted or moved.`;
+  if (status === 429) return 'Jira is rate limiting requests (429). Wait a minute and try again.';
+  if (status >= 500) return `Jira is having problems (${status}). Try again in a few minutes.`;
+  return `Jira refused the request (${status}).${d}`;
+}
+
 async function call(method, path, body) {
   const res = await api.asUser().requestJira(path, {
     method,
@@ -12,8 +28,13 @@ async function call(method, path, body) {
   });
   if (res.status === 204) return null;
   const text = await res.text();
-  if (!res.ok) throw new Error(`Jira ${method} failed (${res.status}): ${text.slice(0, 300)}`);
-  return text ? JSON.parse(text) : null;
+  if (!res.ok) {
+    const err = new Error(jiraErrorMessage(res.status, text));
+    err.status = res.status;
+    throw err;
+  }
+  if (!text) return null;
+  try { return JSON.parse(text); } catch (e) { throw new Error('Jira sent an unreadable answer. Try again.'); }
 }
 
 /** Atlassian Document Format paragraph(s) from plain text lines. */
