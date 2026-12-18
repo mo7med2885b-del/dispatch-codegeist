@@ -147,15 +147,19 @@ export function solve(dataset, rules = [], now = Date.now()) {
 
   // ---- Greedy start: jobs in priority order, each to the cheapest eligible person.
   const assign = {};
+  // Jobs each technician holds right now, so a job cap (hard rule) is never exceeded.
+  const taken = Object.fromEntries(ctx.techs.map((t) => [t.id, 0]));
+  const hasRoom = (t) => t.maxJobs == null || taken[t.id] < t.maxJobs;
   for (const job of ctx.jobs) {
     let best = null;
     for (const t of ctx.techs) {
-      if (!eligibility(job, t).ok) continue;
+      if (!eligibility(job, t).ok || !hasRoom(t)) continue;
       assign[job.id] = t.id;
       const c = evaluate(ctx, assign).cost;
       if (!best || c < best.c) best = { id: t.id, c };
     }
     assign[job.id] = best ? best.id : null;
+    if (best) taken[best.id]++;
   }
 
   // ---- Local search: try moving single jobs and swapping pairs until nothing improves.
@@ -164,11 +168,15 @@ export function solve(dataset, rules = [], now = Date.now()) {
     let improved = false;
     for (const job of ctx.jobs) {
       for (const t of ctx.techs) {
-        if (assign[job.id] === t.id || !eligibility(job, t).ok) continue;
+        if (assign[job.id] === t.id || !eligibility(job, t).ok || !hasRoom(t)) continue;
         const prev = assign[job.id];
         assign[job.id] = t.id;
         const c = evaluate(ctx, assign).cost;
-        if (c < current - 1e-6) { current = c; improved = true; } else assign[job.id] = prev;
+        if (c < current - 1e-6) {
+          current = c; improved = true;
+          taken[t.id]++;
+          if (prev) taken[prev]--;
+        } else assign[job.id] = prev;
       }
     }
     for (let i = 0; i < ctx.jobs.length; i++) {
