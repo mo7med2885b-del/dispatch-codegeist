@@ -49,27 +49,33 @@ export const MACHINES = [
 const TYPE_BASE_HOURS = { pump: 2.5, compressor: 3, conveyor: 2.5, hvac: 2, electrical: 2, forklift: 1.5 };
 
 // [machineId, problem, estHours, dueInHours, assigned tech index]
+// Demo story (tuned and checked by test/seed-demo.test.mjs):
+//  - Omar (T2) starts the day with five urgent jobs, so 3 to 5 jobs are already late
+//    (1 to 3 of them critical) and one re-plan brings that to 0.
+//  - Every technician holds 3 to 5 jobs and every machine type has at least two
+//    certified people, so if any single technician is out all day the plan keeps
+//    every critical job on time, leaves no job uncovered, and moves 5 to 8 jobs.
 const OPEN_JOBS = [
-  ['M1', 'Hydraulic leak at seal', 2.5, 4, 0],
-  ['M3', 'Pressure drop below 6 bar', 3, 5, 2],
-  ['M5', 'Belt slipping under load', 2, 3, 1],
-  ['M9', 'Breaker trips at shift start', 2, 6, 1],
-  ['M2', 'Vibration above limit', 2, 8, 1],
-  ['M6', 'Motor overheating', 2.5, 7, 1],
-  ['M8', 'Chiller not reaching setpoint', 2, 9, 4],
-  ['M4', 'Oil change and filter', 1.5, 20, 2],
-  ['M7', 'Filter replacement', 1, 22, 2],
-  ['M10', 'Brake inspection', 1, 12, 3],
-  ['M1', 'Quarterly impeller check', 1.5, 24, 0],
-  ['M5', 'Sensor misalignment', 1, 10, 1],
-  ['M9', 'Thermal scan follow-up', 1.5, 16, 4],
-  ['M2', 'Replace pressure gauge', 1, 14, 5],
-  ['M6', 'Tension adjustment', 1, 18, 3],
-  ['M3', 'Condensate drain blocked', 1, 11, 0],
-  ['M8', 'Refrigerant level check', 1.5, 20, 4],
-  ['M10', 'Battery replacement', 1, 26, 3],
-  ['M4', 'Air leak in line 2', 1.5, 15, 5],
-  ['M7', 'Fan noise investigation', 1.5, 19, 4],
+  ['M1', 'Hydraulic leak at seal', 1.5, 6, 1],
+  ['M3', 'Condensate drain blocked', 1.5, 14, 0],
+  ['M7', 'Fan noise investigation', 2.5, 18.5, 0],
+  ['M5', 'Belt slipping under load', 2, 5.5, 1],
+  ['M9', 'Breaker trips at shift start', 2.5, 5.5, 1],
+  ['M2', 'Vibration above limit', 1.5, 13, 5],
+  ['M6', 'Motor overheating', 1.5, 7.5, 1],
+  ['M9', 'Thermal scan follow-up', 1.5, 5.5, 1],
+  ['M5', 'Sensor misalignment', 1, 13, 3],
+  ['M3', 'Pressure drop below 6 bar', 1, 15, 0],
+  ['M4', 'Oil change and filter', 1, 18.5, 2],
+  ['M7', 'Filter replacement', 2, 14, 4],
+  ['M8', 'Refrigerant level check', 1.5, 22.5, 2],
+  ['M10', 'Brake inspection', 1, 10, 3],
+  ['M6', 'Tension adjustment', 1.5, 23, 5],
+  ['M10', 'Battery replacement', 2, 15, 3],
+  ['M8', 'Chiller not reaching setpoint', 1, 7.5, 4],
+  ['M10', 'Tire pressure check', 1.5, 12, 4],
+  ['M2', 'Replace pressure gauge', 1, 7.5, 5],
+  ['M4', 'Air leak in line 2', 2, 13.5, 2],
 ];
 
 /**
