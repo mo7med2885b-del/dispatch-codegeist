@@ -22,7 +22,9 @@ const safe = (fn) => async (req) => {
     return { ok: true, data: await fn(req) };
   } catch (e) {
     console.error(e);
-    return { ok: false, error: e.message || String(e) };
+    // Programming slips (for example a missing field) get a calm message; real reasons pass through.
+    const slip = e instanceof TypeError || e instanceof ReferenceError || e instanceof RangeError;
+    return { ok: false, error: slip ? 'Dispatch could not read that request. Reload the page and try again.' : e.message || String(e) };
   }
 };
 

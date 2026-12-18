@@ -39,6 +39,11 @@ function pathTo(tree, id) {
 
 const effectiveRules = (tree, id) => pathTo(tree, id).flatMap((n) => n.rules);
 
+/** Labels and ids of every scenario in a space (for helpful error messages). */
+export async function listScenarioNames(projectKey) {
+  return scenarioNames((await getTree(projectKey)).nodes);
+}
+
 /** Names of the scenarios a user can pick from (used in error messages). */
 const scenarioNames = (nodes) => nodes.map((n) => `"${n.label}" (${n.id})`).join(', ');
 
@@ -468,9 +473,11 @@ export async function executeScenario(projectKey, scenarioRef, actorAccountId) {
     await store.saveScenarios(projectKey, tree);
     throw new Error(`No work order could be changed. ${results[0] ? results[0].error : 'Jira refused every update.'}`);
   }
-  await store.saveDataset(projectKey, ds);
+  // Undo record first: it matters more than Dispatch's own copy of the data (Jira is re-read on the next load).
   await store.saveScenarios(projectKey, fresh);
-  return { scenario: node.label, metrics: plan.metrics, results, changed: fresh.lastExecution.changed, failed: fresh.lastExecution.failed };
+  let warning = null;
+  try { await store.saveDataset(projectKey, ds); } catch (e) { warning = 'Jira was updated, but Dispatch could not save its own copy of the data. Reload the Dispatch page.'; }
+  return { scenario: node.label, metrics: plan.metrics, results, changed: fresh.lastExecution.changed, failed: fresh.lastExecution.failed, ...(warning ? { warning } : {}) };
 }
 
 /**
@@ -483,7 +490,7 @@ export async function undoLastExecution(projectKey) {
   const tree = await getTree(projectKey);
   const last = tree.lastExecution;
   if (last && last.inProgress && Date.now() - Date.parse(last.at) < EXECUTE_LOCK_MS) throw new Error('A Dispatch plan is still being applied. Wait a minute, then undo.');
-  if (!last || !last.undoable || !last.changes || !last.changes.length) throw new Error('There is no applied plan to undo.');
+  if (!last || !last.undoable || !last.changes || !last.changes.length) throw new Error('Nothing to undo: no plan has been applied yet, or the last one was already undone.');
   const techById = Object.fromEntries(ds.technicians.map((t) => [t.id, t]));
   const results = [];
   await inBatches(last.changes, 6, async (c) => {

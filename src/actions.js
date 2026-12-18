@@ -3,20 +3,39 @@
  * the Atlassian MCP server (rovo:mcp module in manifest.yml).
  *
  * The AI turns plain language into these inputs; the deterministic engine does
- * the deciding. Every action returns structured data the agent explains.
+ * the deciding. Every action returns a small JSON object:
+ *   { ok: true,  summary: "one plain sentence", ...details }
+ *   { ok: false, error:   "what went wrong and what to do next" }
+ * No action ever throws or returns a stack trace.
  */
 import * as service from './service.js';
 import * as store from './data/store.js';
 import * as jira from './data/jira.js';
 
+const NO_DATA = 'Dispatch has no data yet. Open Dispatch in a service space (Queues > Dispatch) and load the demo data first, then ask again.';
+
+const clean = (v) => (v == null ? '' : String(v).trim());
+
+/**
+ * Which service space to work on: the one named in the call, then the one the
+ * agent runs in, then the space where Dispatch data was loaded. Only a space that
+ * really has Dispatch data is returned.
+ */
 async function projectFor(payload) {
+  const explicit = clean(payload.space);
   const ctx = payload.context || {};
-  const key = (payload.space && String(payload.space).trim()) || (ctx.jira && ctx.jira.projectKey) || (await store.getActiveProject());
-  if (!key) throw new Error('No service space with Dispatch data found. Load the demo data from the Dispatch page in a service space first.');
-  return key;
+  const fromContext = clean(ctx.jira && ctx.jira.projectKey);
+  const active = clean(await store.getActiveProject());
+  if (explicit) {
+    for (const key of [explicit, explicit.toUpperCase()]) if (await store.getDataset(key)) return key;
+    throw new Error(`No Dispatch data in space "${explicit}".${active ? ` Dispatch data is loaded in "${active}".` : ` ${NO_DATA}`}`);
+  }
+  for (const key of [fromContext, active]) if (key && (await store.getDataset(key))) return key;
+  throw new Error(NO_DATA);
 }
 
-const list = (s) => String(s || '').split(/[,;]| and /i).map((x) => x.trim()).filter(Boolean);
+/** Split "a, b; c and d" into items. Accepts an array too. */
+const list = (s) => (Array.isArray(s) ? s : String(s == null ? '' : s).split(/[,;\n]| and /i)).map((x) => clean(x)).filter(Boolean);
 
 /** Offset (ms) of a timezone at a given instant. */
 function tzOffset(timeZone, at) {
@@ -27,83 +46,154 @@ function tzOffset(timeZone, at) {
 
 /**
  * Parse a time said in plain words into an ISO instant, today, in the user's timezone.
- * Accepts "11:00", "11am", "2:30 pm", "+2h", "in 90 minutes".
+ * Accepts "11:00", "11am", "2:30 pm", "11.30", "1130", "noon", "midnight", "now",
+ * "+2h", "in 90 minutes". Returns null for anything else.
  */
 export function parseTime(text, timeZone, now = Date.now()) {
-  const s = String(text || '').trim().toLowerCase();
-  const rel = s.match(/^(?:\+|in\s+)(\d+(?:\.\d+)?)\s*(h|hours?|m|min|minutes?)$/);
-  if (rel) return new Date(now + Number(rel[1]) * (rel[2].startsWith('h') ? 3600e3 : 60e3)).toISOString();
-  const m = s.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/);
-  if (!m) return null;
-  let h = Number(m[1]);
-  const min = Number(m[2] || 0);
-  if (m[3] === 'pm' && h < 12) h += 12;
-  if (m[3] === 'am' && h === 12) h = 0;
-  if (h > 23 || min > 59) return null;
-  const tz = timeZone || 'UTC';
+  let s = clean(text).toLowerCase().replace(/\b([ap])\.m\.?/g, '$1m').replace(/^(?:at|by|from|until|till|around|about)\s+/, '').trim();
+  if (s === 'now') return new Date(now).toISOString();
+  // Relative: "+2h", "+ 30 min", "in 1.5 hours"
+  const rel = s.match(/^(?:\+|in\s+)\s*(\d+(?:[.,]\d+)?)\s*(h|hr|hrs|hours?|m|min|mins|minutes?)$/);
+  if (rel) {
+    const amount = Number(rel[1].replace(',', '.'));
+    const ms = amount * (rel[2].startsWith('h') ? 3600e3 : 60e3);
+    return ms > 72 * 3600e3 ? null : new Date(now + ms).toISOString();
+  }
+  let h;
+  let min = 0;
+  if (s === 'noon' || s === 'midday') h = 12;
+  else if (s === 'midnight') h = 24; // end of today
+  else {
+    // "11:00", "11.30", "11h30", "1130", "11", "11am", "2:30 pm"
+    const m = s.match(/^(\d{1,2})(?:[:.h](\d{2}))?\s*(am|pm)?$/) || s.match(/^(\d{1,2})(\d{2})\s*(am|pm)?$/) || s.match(/^(\d{1,2})h\s*()(am|pm)?$/);
+    if (!m) return null;
+    h = Number(m[1]);
+    min = Number(m[2] || 0);
+    if (m[3]) {
+      if (h < 1 || h > 12) return null;
+      if (m[3] === 'pm' && h < 12) h += 12;
+      if (m[3] === 'am' && h === 12) h = 0;
+    }
+  }
+  if (h > 24 || min > 59 || (h === 24 && min > 0)) return null;
+  let tz = timeZone || 'UTC';
+  try { tzOffset(tz, now); } catch (e) { tz = 'UTC'; } // unknown timezone name: read the time as UTC
   const local = new Date(now + tzOffset(tz, now)); // wall clock in tz, read with UTC getters
   const guess = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate(), h, min);
   return new Date(guess - tzOffset(tz, guess)).toISOString();
 }
 
-/** Turn the agent's plain-text inputs into validated engine rules. */
-function parseRules(ds, payload, timeZone) {
+/** "Sara: 11:00", "Sara at 11:00", "Sara 11:00", "Sara - noon" -> { who, when }. */
+export function splitNameAndValue(pair) {
+  const sep = pair.match(/^(.+?[^\d\s:])\s*(?::|=|@|\bat\b|\bfrom\b|\buntil\b|\btill\b|\bby\b|\s-\s)\s*(.+)$/i);
+  if (sep) return { who: sep[1].trim(), when: sep[2].trim() };
+  const loose = pair.match(/^(.*?[a-z])\s+(\d.*|noon|midnight|now|\+.*|in\s.*)$/i);
+  return loose ? { who: loose[1].trim(), when: loose[2].trim() } : { who: pair.trim(), when: '' };
+}
+
+/**
+ * Turn the agent's plain-text inputs into validated engine rules.
+ * Returns { rules, problems, notes }: problems are things we could not understand
+ * (nothing is simulated until they are fixed), notes are guesses we made (typos).
+ */
+export function parseRules(ds, payload, timeZone) {
   const rules = [];
-  const unknown = [];
-  // format: "Sara: 11:00" (arrives) / "Omar: 14:00" (leaves)
-  for (const [field, type] of [['arrivals', 'techAvailableFrom'], ['departures', 'techLeavesAt']]) {
+  const problems = [];
+  const notes = [];
+  const techNames = ds.technicians.map((t) => t.name).join(', ');
+  const machineNames = ds.machines.map((m) => m.name).join(', ');
+
+  const tech = (text) => {
+    const r = service.resolveTech(ds, text);
+    if (r.match) { if (r.fuzzy) notes.push(`read "${text}" as ${r.match.name}`); return r.match; }
+    if (!clean(text)) problems.push(`a technician name is missing (technicians: ${techNames})`);
+    else if (r.ambiguous) problems.push(`"${text}" fits several technicians: ${r.ambiguous.join(', ')}. Use the full name`);
+    else problems.push(`technician "${text}" not found (technicians: ${techNames})`);
+    return null;
+  };
+  const machine = (text) => {
+    const r = service.resolveMachine(ds, text);
+    if (r.match) { if (r.fuzzy) notes.push(`read "${text}" as ${r.match.name}`); return r.match; }
+    if (r.ambiguous) problems.push(`"${text}" fits several machines: ${r.ambiguous.join(', ')}. Use the full name`);
+    else problems.push(`machine "${text}" not found (machines: ${machineNames})`);
+    return null;
+  };
+
+  // "Sara: 11:00" (arrives) / "Omar: 14:00" (leaves)
+  for (const [field, type, verb] of [['arrivals', 'techAvailableFrom', 'arrival'], ['departures', 'techLeavesAt', 'departure']]) {
     for (const pair of list(payload[field])) {
-      const idx = pair.indexOf(':');
-      const who = idx >= 0 ? pair.slice(0, idx).trim() : '';
-      const when = idx >= 0 ? pair.slice(idx + 1).trim() : '';
-      const t = service.findTech(ds, who);
+      const { who, when } = splitNameAndValue(pair);
+      const t = tech(who);
       const at = parseTime(when, timeZone);
-      if (t && at) rules.push({ type, techId: t.id, at }); else unknown.push(`${field === 'arrivals' ? 'arrival' : 'departure'} "${pair}"`);
+      if (t && !at) problems.push(`${verb} time "${when || pair}" for ${t.name} is not a time I understand. Use 11:00, 2pm, noon or +2h`);
+      if (t && at) rules.push({ type, techId: t.id, at });
     }
   }
   for (const name of list(payload.techniciansOut)) {
-    const t = service.findTech(ds, name);
-    if (t) rules.push({ type: 'techOut', techId: t.id }); else unknown.push(`technician "${name}"`);
+    const t = tech(name);
+    if (t) rules.push({ type: 'techOut', techId: t.id });
   }
   for (const name of list(payload.machinesDown)) {
-    const m = service.findMachine(ds, name);
-    if (m) rules.push({ type: 'machineDown', machineId: m.id }); else unknown.push(`machine "${name}"`);
+    const m = machine(name);
+    if (m) rules.push({ type: 'machineDown', machineId: m.id });
   }
-  // format: "Sara: Building B"
+  // "Sara: Building B"
   for (const pair of list(payload.avoidLocations)) {
-    const [who, where] = pair.split(':').map((x) => (x || '').trim());
-    const t = service.findTech(ds, who);
+    const { who, when: where } = splitNameAndValue(pair);
+    const t = tech(who);
+    if (!t) continue;
     const loc = service.normalizeLocation(ds, where);
-    if (t && loc) rules.push({ type: 'techAvoidLocation', techId: t.id, location: loc }); else unknown.push(`location rule "${pair}"`);
+    if (loc) rules.push({ type: 'techAvoidLocation', techId: t.id, location: loc });
+    else problems.push(`building "${where}" for ${t.name} not found (buildings: ${service.buildingsOf(ds).join(', ')})`);
   }
-  // format: "Ali: 3"
+  // "Ali: 3"
   for (const pair of list(payload.maxJobs)) {
-    const [who, n] = pair.split(':').map((x) => (x || '').trim());
-    const t = service.findTech(ds, who);
-    const max = parseInt(n, 10);
-    if (t && Number.isInteger(max)) rules.push({ type: 'techMaxJobs', techId: t.id, max }); else unknown.push(`job cap "${pair}"`);
+    const { who, when: n } = splitNameAndValue(pair);
+    const t = tech(who);
+    if (!t) continue;
+    const max = /^\d+$/.test(n.replace(/\s*jobs?$/i, '')) ? parseInt(n, 10) : NaN;
+    if (Number.isInteger(max) && max <= 50) rules.push({ type: 'techMaxJobs', techId: t.id, max });
+    else problems.push(`job cap "${n || pair}" for ${t.name} must be a whole number from 0 to 50`);
   }
-  return { rules, unknown };
+  // The same change said twice counts once.
+  const seen = new Set();
+  return { rules: rules.filter((r) => { const k = JSON.stringify(r); if (seen.has(k)) return false; seen.add(k); return true; }), problems, notes };
 }
 
-const compactPlan = (plan) => ({
-  scenario: plan.scenario,
-  metrics: plan.metrics,
-  moves: plan.moves.map((m) => ({ workOrder: m.id, machine: m.machineName, from: m.fromTechId, to: m.toTechId, reason: m.reason, late: m.late, simulatedNewJob: m.synthetic })),
-  flags: plan.flags,
-  workload: plan.techLoads,
-});
+/** Short plain-text outcome of a plan, for MCP clients that only show text. */
+const planLine = (m) => `late jobs ${m.before.late} -> ${m.after.late} (critical late ${m.before.criticalLate} -> ${m.after.criticalLate}), ${m.after.moved} job(s) moved`;
 
-const fail = (e) => ({ ok: false, error: e.message || String(e) });
+const compactPlan = (plan, ds) => {
+  const name = (id) => { const t = id && ds.technicians.find((x) => x.id === id); return t ? t.name : null; };
+  return {
+    scenario: plan.scenario,
+    metrics: plan.metrics,
+    moves: plan.moves.map((m) => ({ workOrder: m.id, machine: m.machineName, from: name(m.fromTechId), to: name(m.toTechId), reason: m.reason, late: m.late, simulatedNewJob: m.synthetic })),
+    flags: plan.flags,
+    workload: plan.techLoads,
+  };
+};
+
+/** Every failure becomes one readable sentence. Raw programming errors are logged, not shown. */
+const fail = (e) => {
+  const msg = e && e.message ? String(e.message) : String(e);
+  if (e instanceof TypeError || e instanceof ReferenceError || e instanceof SyntaxError || e instanceof RangeError) {
+    console.error('Dispatch action error:', e && e.stack ? e.stack : msg);
+    return { ok: false, error: 'Dispatch hit an unexpected problem. Try again; if it keeps happening, reload the Dispatch page and check the app logs.' };
+  }
+  return { ok: false, error: msg.slice(0, 600) };
+};
 
 /** GET: technicians, machines, scenarios and today's numbers. */
-export async function overview(payload) {
+export async function overview(payload = {}) {
   try {
-    const projectKey = await projectFor(payload);
+    const projectKey = await projectFor(payload || {});
     const state = await service.getState(projectKey, { solveNodes: true });
-    if (!state.ready) return { ok: false, error: 'Dispatch data not loaded in this space yet.' };
+    if (!state.ready) return { ok: false, error: NO_DATA };
+    const today = state.nodes[0];
     return {
       ok: true,
+      summary: `Space ${projectKey}: ${state.technicians.length} technicians, ${state.machines.length} machines, ${state.openWorkOrders} open work orders${today ? `, ${today.metrics.before.late} late today` : ''}, ${state.nodes.length - 1} what-if scenario(s).`,
       space: projectKey,
       technicians: state.technicians.map((t) => {
         const tc = (state.teamContext && state.teamContext.byTech && state.teamContext.byTech[t.id]) || null;
@@ -124,49 +214,101 @@ export async function overview(payload) {
 }
 
 /** CREATE: add a what-if branch and return the engine's plan for it. */
-export async function simulate(payload) {
+export async function simulate(payload = {}) {
   try {
+    payload = payload || {};
     const projectKey = await projectFor(payload);
     const ds = await service.requireDataset(projectKey);
-    let timeZone = 'UTC';
-    if (payload.arrivals || payload.departures) {
-      try { timeZone = (await jira.getMyself()).timeZone || 'UTC'; } catch (e) { /* keep UTC */ }
+    const asked = ['techniciansOut', 'arrivals', 'departures', 'machinesDown', 'avoidLocations', 'maxJobs'].some((f) => list(payload[f]).length);
+    if (!asked) {
+      return { ok: false, error: `Give at least one change: techniciansOut, arrivals, departures, machinesDown, avoidLocations or maxJobs. Technicians: ${ds.technicians.map((t) => t.name).join(', ')}. Machines: ${ds.machines.map((m) => m.name).join(', ')}.` };
     }
-    const { rules, unknown } = parseRules(ds, payload, timeZone);
-    if (unknown.length) return { ok: false, error: `I could not match: ${unknown.join(', ')}. Use names from the overview and times like 11:00 or 2pm.` };
-    if (!rules.length) return { ok: false, error: 'Give at least one change: techniciansOut, arrivals, departures, machinesDown, avoidLocations or maxJobs.' };
-    const node = await service.createScenario(projectKey, { parentId: payload.parentScenario || 'root', label: payload.label, rules, createdBy: 'rovo' });
+    let timeZone = 'UTC';
+    const notes = [];
+    if (payload.arrivals || payload.departures) {
+      try { timeZone = (await jira.getMyself()).timeZone || 'UTC'; } catch (e) { notes.push('could not read your timezone from Jira, so times are read as UTC'); }
+    }
+    const parsed = parseRules(ds, payload, timeZone);
+    if (parsed.problems.length) return { ok: false, error: `I could not use: ${parsed.problems.join('; ')}.` };
+    if (!parsed.rules.length) return { ok: false, error: 'Nothing to simulate: the changes were empty.' };
+    const parent = clean(payload.parentScenario) || 'root';
+    const dropped = await service.makeRoomForAiScenario(projectKey, parent);
+    if (dropped) notes.push(`removed the oldest assistant what-if "${dropped}" to make room`);
+    const node = await service.createScenario(projectKey, { parentId: parent, label: clean(payload.label) || undefined, rules: parsed.rules, createdBy: 'rovo' });
     const plan = await service.runScenario(projectKey, node.id);
-    return { ok: true, createdScenarioId: node.id, ...compactPlan(plan) };
+    notes.push(...parsed.notes);
+    return {
+      ok: true,
+      summary: `"${node.label}": ${planLine(plan.metrics)}.${notes.length ? ` Note: ${notes.join('; ')}.` : ''}`,
+      createdScenarioId: node.id,
+      ...compactPlan(plan, ds),
+    };
   } catch (e) { return fail(e); }
 }
 
 /** GET: why a work order goes to a person, plus the next-best options. */
-export async function explain(payload) {
+export async function explain(payload = {}) {
   try {
+    payload = payload || {};
     const projectKey = await projectFor(payload);
-    const plan = await service.runScenario(projectKey, payload.scenario || 'root');
-    const key = String(payload.workOrder || '').trim().toUpperCase();
-    const job = plan.jobs.find((j) => j.id.toUpperCase() === key) || plan.jobs.find((j) => j.machineName.toLowerCase().includes(String(payload.workOrder || '').toLowerCase()));
-    if (!job) return { ok: false, error: `Work order "${payload.workOrder}" not found in this plan.` };
-    return { ok: true, scenario: plan.scenario, workOrder: job };
+    const ds = await service.requireDataset(projectKey);
+    const ask = clean(payload.workOrder);
+    if (!ask) return { ok: false, error: 'Tell me which work order to explain: a key like FAC-12 or a machine name. Call the overview to see them.' };
+    const plan = await service.runScenario(projectKey, payload.scenario);
+    const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+    let hits = plan.jobs.filter((j) => same(j.id, ask));
+    if (!hits.length && /^\d+$/.test(ask)) hits = plan.jobs.filter((j) => String(j.id).toLowerCase().endsWith(`-${ask}`));
+    if (!hits.length) {
+      const r = service.resolveMachine(ds, ask);
+      if (r.ambiguous) return { ok: false, error: `"${ask}" fits several machines: ${r.ambiguous.join(', ')}. Use the full name or a work order key.` };
+      if (r.match) hits = plan.jobs.filter((j) => j.machineId === r.match.id);
+    }
+    if (!hits.length) return { ok: false, error: `Work order "${ask}" not found in "${plan.scenario.label}". Open work orders: ${plan.jobs.slice(0, 15).map((j) => `${j.id} (${j.machineName})`).join(', ')}.` };
+    if (hits.length > 1) return { ok: false, error: `Several work orders match "${ask}": ${hits.map((j) => j.id).join(', ')}. Name one of them.` };
+    const job = hits[0];
+    const name = (id) => { const t = id && ds.technicians.find((x) => x.id === id); return t ? t.name : null; };
+    return {
+      ok: true,
+      summary: `${job.id} (${job.machineName}) ${job.toTechId ? `goes to ${name(job.toTechId)}` : 'has no eligible technician'}: ${job.reason}.`,
+      scenario: plan.scenario,
+      workOrder: { ...job, from: name(job.fromTechId), to: name(job.toTechId) },
+    };
   } catch (e) { return fail(e); }
 }
 
 /** UPDATE: write the chosen scenario's plan to Jira (Rovo asks the user to confirm first). */
-export async function execute(payload) {
+export async function execute(payload = {}) {
   try {
+    payload = payload || {};
     const projectKey = await projectFor(payload);
+    const ref = clean(payload.scenario);
+    if (!ref) return { ok: false, error: `Say which scenario to execute (use "Today" to apply the current plan). Available: ${await service.listScenarioNames(projectKey)}.` };
     const ctx = payload.context || {};
-    const res = await service.executeScenario(projectKey, payload.scenario, ctx.accountId);
-    return { ok: true, ...res };
+    const res = await service.executeScenario(projectKey, ref, ctx.accountId);
+    if (res.nothingToChange) {
+      return { ok: true, summary: `Nothing to change: every work order in "${res.scenario}" is already with its planned technician.`, ...res };
+    }
+    const bad = res.results.filter((r) => !r.ok);
+    return {
+      ok: true,
+      summary: `Applied "${res.scenario}": ${res.changed} work order(s) updated in Jira, late jobs ${res.metrics.before.late} -> ${res.metrics.after.late}.${bad.length ? ` ${bad.length} could not be updated (${bad[0].error}). Undo still restores everything that changed.` : ' Undo is available.'}`,
+      partial: bad.length > 0,
+      ...res,
+    };
   } catch (e) { return fail(e); }
 }
 
 /** UPDATE: undo the last executed plan (Rovo asks the user to confirm first). */
-export async function undo(payload) {
+export async function undo(payload = {}) {
   try {
-    const projectKey = await projectFor(payload);
-    return { ok: true, ...(await service.undoLastExecution(projectKey)) };
+    const projectKey = await projectFor(payload || {});
+    const res = await service.undoLastExecution(projectKey);
+    const bad = res.results.filter((r) => !r.ok);
+    return {
+      ok: true,
+      summary: `Undid "${res.scenario}": ${res.restored} work order(s) returned to their previous owner.${bad.length ? ` ${bad.length} could not be restored (${bad[0].error}). Run undo again to retry them.` : ''}`,
+      partial: bad.length > 0,
+      ...res,
+    };
   } catch (e) { return fail(e); }
 }
