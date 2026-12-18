@@ -217,13 +217,13 @@ export async function getState(projectKey, opts = {}) {
 }
 
 /** Full plan for one scenario (moves, reasons, alternatives, loads, flags). */
-export async function runScenario(projectKey, scenarioRef) {
+export async function runScenario(projectKey, scenarioRef, opts = {}) {
   const ds = await requireDataset(projectKey);
   const tree = await getTree(projectKey);
   const node = requireScenario(tree, scenarioRef);
   const rules = effectiveRules(tree, node.id);
   const result = solve(ds, rules, Date.now());
-  return { scenario: { id: node.id, label: node.label, rules: rules.map((r) => describeRule(r, ds)) }, ...result };
+  return { scenario: { id: node.id, label: node.label, rules: rules.map((r) => describeRule(r, ds, opts.timeZone)) }, ...result };
 }
 
 /** Load the demo maintenance data into this service space (creates real tickets). */
@@ -321,7 +321,7 @@ export async function resetDemo(projectKey) {
 }
 
 /** Add a what-if branch under a parent scenario. */
-export async function createScenario(projectKey, { parentId = 'root', label, rules, createdBy = 'user' }) {
+export async function createScenario(projectKey, { parentId = 'root', label, rules, createdBy = 'user', timeZone }) {
   const ds = await requireDataset(projectKey);
   const tree = await getTree(projectKey);
   const parent = requireScenario(tree, parentId);
@@ -333,7 +333,7 @@ export async function createScenario(projectKey, { parentId = 'root', label, rul
   const id = `s${Date.now().toString(36)}`;
   const node = {
     id, parentId: parent.id,
-    label: (label && String(label).slice(0, 60)) || rules.map((r) => describeRule(r, ds)).join(' + '),
+    label: (label && String(label).slice(0, 60)) || rules.map((r) => describeRule(r, ds, timeZone)).join(' + '),
     rules, createdBy, createdAt: new Date().toISOString(),
   };
   tree.nodes.push(node);

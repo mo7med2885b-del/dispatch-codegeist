@@ -234,8 +234,8 @@ export async function simulate(payload = {}) {
     const parent = clean(payload.parentScenario) || 'root';
     const dropped = await service.makeRoomForAiScenario(projectKey, parent);
     if (dropped) notes.push(`removed the oldest assistant what-if "${dropped}" to make room`);
-    const node = await service.createScenario(projectKey, { parentId: parent, label: clean(payload.label) || undefined, rules: parsed.rules, createdBy: 'rovo' });
-    const plan = await service.runScenario(projectKey, node.id);
+    const node = await service.createScenario(projectKey, { parentId: parent, label: clean(payload.label) || undefined, rules: parsed.rules, timeZone, createdBy: 'rovo' });
+    const plan = await service.runScenario(projectKey, node.id, { timeZone });
     notes.push(...parsed.notes);
     return {
       ok: true,

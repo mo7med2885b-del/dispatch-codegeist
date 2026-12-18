@@ -17,19 +17,24 @@ export const RULE_TYPES = ['techOut', 'techAvailableFrom', 'techLeavesAt', 'tech
 /** Rules that describe a person (used to group/replace a technician's settings). */
 export const PERSON_RULES = ['techOut', 'techAvailableFrom', 'techLeavesAt', 'techAvoidLocation', 'techMaxJobs'];
 
-const hhmm = (iso) => {
+const hhmm = (iso, timeZone) => {
   const d = new Date(iso);
+  if (timeZone) {
+    try {
+      return new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(d);
+    } catch (e) { /* unknown timezone: fall back to the runtime's local time */ }
+  }
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 };
 
 /** Human-readable label for a rule (used in the UI and by the agent). */
-export function describeRule(rule, dataset) {
+export function describeRule(rule, dataset, timeZone) {
   const tech = (id) => (dataset.technicians.find((t) => t.id === id) || {}).name || id;
   const machine = (id) => (dataset.machines.find((m) => m.id === id) || {}).name || id;
   switch (rule.type) {
     case 'techOut': return `${tech(rule.techId)} is out`;
-    case 'techAvailableFrom': return `${tech(rule.techId)} arrives at ${hhmm(rule.at)}`;
-    case 'techLeavesAt': return `${tech(rule.techId)} leaves at ${hhmm(rule.at)}`;
+    case 'techAvailableFrom': return `${tech(rule.techId)} arrives at ${hhmm(rule.at, timeZone)}`;
+    case 'techLeavesAt': return `${tech(rule.techId)} leaves at ${hhmm(rule.at, timeZone)}`;
     case 'machineDown': return `${machine(rule.machineId)} fails`;
     case 'techAvoidLocation': return `${tech(rule.techId)} can't go to ${rule.location}`;
     case 'techMaxJobs': return `${tech(rule.techId)} max ${rule.max} jobs`;
