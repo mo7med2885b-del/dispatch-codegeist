@@ -39,12 +39,29 @@ function pathTo(tree, id) {
 
 const effectiveRules = (tree, id) => pathTo(tree, id).flatMap((n) => n.rules);
 
-/** Find a scenario by id or (case-insensitive) label; defaults to root. */
+/** Names of the scenarios a user can pick from (used in error messages). */
+const scenarioNames = (nodes) => nodes.map((n) => `"${n.label}" (${n.id})`).join(', ');
+
+/**
+ * Find a scenario by id or (case-insensitive) label; empty means root ("Today").
+ * Returns null when nothing matches. Throws when a partial name matches several,
+ * so we never run or execute the wrong one.
+ */
 function findScenario(tree, ref) {
-  if (!ref) return tree.nodes[0];
-  const r = String(ref).trim().toLowerCase();
-  return tree.nodes.find((n) => n.id.toLowerCase() === r) || tree.nodes.find((n) => n.label.toLowerCase() === r) ||
-    tree.nodes.find((n) => n.label.toLowerCase().includes(r)) || null;
+  const r = ref == null ? '' : String(ref).trim().toLowerCase();
+  if (!r) return tree.nodes[0];
+  const exact = tree.nodes.find((n) => n.id.toLowerCase() === r) || tree.nodes.find((n) => String(n.label).toLowerCase() === r);
+  if (exact) return exact;
+  const partial = tree.nodes.filter((n) => String(n.label).toLowerCase().includes(r));
+  if (partial.length > 1) throw new Error(`"${ref}" matches several scenarios: ${scenarioNames(partial)}. Use the exact name or id.`);
+  return partial[0] || null;
+}
+
+/** Like findScenario, but a missing scenario is an error that lists the choices. */
+function requireScenario(tree, ref) {
+  const node = findScenario(tree, ref);
+  if (!node) throw new Error(`Scenario "${ref}" not found. Available: ${scenarioNames(tree.nodes)}.`);
+  return node;
 }
 
 /** Comments in Jira show experience counts only, never on-time percentages. */
@@ -52,7 +69,7 @@ const softReason = (reason) => reason.replace(/, \d+% on time/g, '');
 
 async function requireDataset(projectKey) {
   const ds = await store.getDataset(projectKey);
-  if (!ds) throw new Error('No dispatch data in this space yet. Open Dispatch in the service space and load the demo maintenance data.');
+  if (!ds) throw new Error('No Dispatch data in this space yet. Open Dispatch in a service space (Queues > Dispatch) and load the demo data first.');
   return ds;
 }
 
@@ -198,8 +215,7 @@ export async function getState(projectKey, opts = {}) {
 export async function runScenario(projectKey, scenarioRef) {
   const ds = await requireDataset(projectKey);
   const tree = await getTree(projectKey);
-  const node = findScenario(tree, scenarioRef);
-  if (!node) throw new Error(`Scenario not found: ${scenarioRef}`);
+  const node = requireScenario(tree, scenarioRef);
   const rules = effectiveRules(tree, node.id);
   const result = solve(ds, rules, Date.now());
   return { scenario: { id: node.id, label: node.label, rules: rules.map((r) => describeRule(r, ds)) }, ...result };
@@ -303,8 +319,7 @@ export async function resetDemo(projectKey) {
 export async function createScenario(projectKey, { parentId = 'root', label, rules, createdBy = 'user' }) {
   const ds = await requireDataset(projectKey);
   const tree = await getTree(projectKey);
-  const parent = findScenario(tree, parentId);
-  if (!parent) throw new Error(`Parent scenario not found: ${parentId}`);
+  const parent = requireScenario(tree, parentId);
   const depth = pathTo(tree, parent.id).length; // depth of the new node
   if (depth > MAX_DEPTH) throw new Error(`Scenario trees go ${MAX_DEPTH} levels deep. Branch from a higher scenario.`);
   if (tree.nodes.filter((n) => n.parentId === parent.id).length >= MAX_CHILDREN) throw new Error(`"${parent.label}" already has ${MAX_CHILDREN} branches. Delete one first.`);
@@ -346,111 +361,246 @@ export async function setTodayRules(projectKey, rules) {
   return tree.nodes[0];
 }
 
+/** An execute that started less than this long ago is treated as still running. */
+const EXECUTE_LOCK_MS = 2 * 60 * 1000;
+
 /**
  * Write the chosen scenario's plan to Jira: create tickets for simulated breakdowns,
  * reassign moved work orders, and comment the reason on each. Then that scenario
  * becomes the new "Today".
+ *
+ * Safety rules:
+ *  - Progress is saved after every batch, so a Jira failure or a function timeout
+ *    in the middle still leaves an Undo record for everything already written.
+ *  - Running it again is harmless: the plan is re-solved against the new owners, so
+ *    when nothing needs to move we say so and change nothing (Undo stays available).
+ *  - A second execute while one is running (or just started) is refused.
  */
 export async function executeScenario(projectKey, scenarioRef, actorAccountId) {
   const ds = await requireDataset(projectKey);
   const tree = await getTree(projectKey);
-  const node = findScenario(tree, scenarioRef);
-  if (!node) throw new Error(`Scenario not found: ${scenarioRef}`);
+  const running = tree.lastExecution;
+  if (running && running.inProgress && Date.now() - Date.parse(running.at) < EXECUTE_LOCK_MS) {
+    throw new Error('Another Dispatch plan is still being applied. Wait a minute, then check the result.');
+  }
+  const node = requireScenario(tree, scenarioRef);
   const rules = effectiveRules(tree, node.id);
   const plan = solve(ds, rules, Date.now());
+  const todo = plan.jobs.filter((j) => j.moved || j.synthetic);
+
+  if (!todo.length) {
+    // Nothing to write in Jira. A what-if with people rules still becomes the new "Today".
+    if (node.id !== tree.nodes[0].id) {
+      const fresh = newTree();
+      fresh.nodes[0].rules = rules.filter((r) => r.type !== 'machineDown');
+      fresh.lastExecution = tree.lastExecution;
+      await store.saveScenarios(projectKey, fresh);
+    }
+    return { scenario: node.label, metrics: plan.metrics, results: [], nothingToChange: true, changed: 0, failed: 0 };
+  }
+
   const techById = Object.fromEntries(ds.technicians.map((t) => [t.id, t]));
-  const issueTypeId = plan.jobs.some((j) => j.synthetic) ? await jira.getWorkOrderIssueTypeId(projectKey) : null;
+  const issueTypeId = todo.some((j) => j.synthetic) ? await jira.getWorkOrderIssueTypeId(projectKey) : null;
   const header = `Dispatch re-plan "${node.label}"`;
   const results = [];
+  const changes = []; // everything actually written to Jira, for Undo
 
-  await inBatches(plan.jobs.filter((j) => j.moved || j.synthetic), 6, async (j) => {
-    const to = techById[j.toTechId];
-    try {
-      let key = j.id;
-      if (j.synthetic) {
-        key = await jira.createIssue({ projectKey, issueTypeId, summary: j.title, description: [`Machine: ${j.machineName} in ${j.location}.`, 'Created by Dispatch from a what-if scenario.'] });
-        const m = ds.machines.find((x) => x.id === j.machineId);
-        ds.workOrders.push({ id: key, title: j.title, machineId: j.machineId, criticality: 'critical', estHours: m.type === 'electrical' ? 2 : 3, dueAt: Date.parse(j.dueAt), status: 'open', assigneeTechId: null });
-      }
-      if (to && to.accountId) await jira.assignIssue(key, to.accountId);
-      await jira.addComment(key, [`${header}: assigned to ${to ? to.name : 'nobody (no eligible technician)'}.`, `Why: ${softReason(j.reason)}.`]);
-      const wo = ds.workOrders.find((w) => w.id === key);
-      if (wo) { wo.assigneeTechId = j.toTechId; wo.assignedAt = new Date().toISOString(); }
-      // Remember the previous owner so the change can be undone.
-      const from = techById[j.fromTechId];
-      results.push({ key, to: to ? to.name : null, ok: true, created: !!j.synthetic, fromTechId: j.fromTechId || null, fromAccountId: from ? from.accountId || null : null });
-    } catch (e) {
-      results.push({ key: j.id, ok: false, error: e.message });
-    }
-  });
-
-  await store.saveDataset(projectKey, ds);
   // The executed scenario becomes the new reality: keep its people rules, clear old branches.
   const fresh = newTree();
   fresh.nodes[0].rules = rules.filter((r) => r.type !== 'machineDown');
-  fresh.lastExecution = {
-    at: new Date().toISOString(), scenario: node.label, by: actorAccountId || null,
-    lateBefore: plan.metrics.before.late, lateAfter: plan.metrics.after.late,
-    changed: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length,
-    undoable: true,
-    previousTodayRules: tree.nodes[0].rules,
-    changes: results.filter((r) => r.ok).map(({ key, created, fromTechId, fromAccountId }) => ({ key, created, fromTechId, fromAccountId })),
+  const record = (inProgress) => {
+    fresh.lastExecution = {
+      at: startedAt, scenario: node.label, by: actorAccountId || null,
+      lateBefore: plan.metrics.before.late, lateAfter: plan.metrics.after.late,
+      changed: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length,
+      undoable: changes.length > 0,
+      inProgress,
+      previousTodayRules: tree.lastExecution && tree.lastExecution.inProgress ? tree.lastExecution.previousTodayRules : tree.nodes[0].rules,
+      changes: changes.slice(),
+    };
+    return fresh.lastExecution;
   };
+  const startedAt = new Date().toISOString();
+  // Mark "running" first so a retry (for example after a timeout) is refused instead of doubled.
+  record(true);
   await store.saveScenarios(projectKey, fresh);
-  return { scenario: node.label, metrics: plan.metrics, results };
+
+  for (let i = 0; i < todo.length; i += 6) {
+    await Promise.all(todo.slice(i, i + 6).map(async (j) => {
+      const to = techById[j.toTechId];
+      let key = j.id;
+      let created = false;
+      let assigned = false;
+      try {
+        if (j.synthetic) {
+          key = await jira.createIssue({ projectKey, issueTypeId, summary: j.title, description: [`Machine: ${j.machineName} in ${j.location}.`, 'Created by Dispatch from a what-if scenario.'] });
+          created = true;
+          const m = ds.machines.find((x) => x.id === j.machineId);
+          ds.workOrders.push({ id: key, title: j.title, machineId: j.machineId, criticality: 'critical', estHours: m.type === 'electrical' ? 2 : 3, dueAt: Date.parse(j.dueAt), status: 'open', assigneeTechId: null });
+        }
+        if (to && to.accountId) { await jira.assignIssue(key, to.accountId); assigned = true; }
+        // Remember the previous owner so the change can be undone.
+        const from = techById[j.fromTechId];
+        const change = { key, created, fromTechId: j.fromTechId || null, fromAccountId: from ? from.accountId || null : null };
+        const wo = ds.workOrders.find((w) => w.id === key);
+        if (wo) { wo.assigneeTechId = j.toTechId; wo.assignedAt = new Date().toISOString(); }
+        if (assigned || created) changes.push(change);
+        results.push({ key, to: to ? to.name : null, ok: true, created });
+        // The reassignment is done; a failed comment must not hide that.
+        try {
+          await jira.addComment(key, [`${header}: assigned to ${to ? to.name : 'nobody (no eligible technician)'}.`, `Why: ${softReason(j.reason)}.`]);
+        } catch (e) { results[results.length - 1].commentFailed = e.message; }
+      } catch (e) {
+        // A ticket we created but could not assign still exists: keep it undoable.
+        if (created) changes.push({ key, created: true, fromTechId: null, fromAccountId: null });
+        results.push({ key, ok: false, error: e.message, created });
+      }
+    }));
+    record(true);
+    await store.saveScenarios(projectKey, fresh).catch(() => {});
+    await store.saveDataset(projectKey, ds).catch(() => {});
+  }
+
+  record(false);
+  if (!changes.length && !results.some((r) => r.ok)) {
+    // Nothing was written: leave the old Today and the old Undo record exactly as they were.
+    tree.lastExecution = running || null;
+    await store.saveScenarios(projectKey, tree);
+    throw new Error(`No work order could be changed. ${results[0] ? results[0].error : 'Jira refused every update.'}`);
+  }
+  await store.saveDataset(projectKey, ds);
+  await store.saveScenarios(projectKey, fresh);
+  return { scenario: node.label, metrics: plan.metrics, results, changed: fresh.lastExecution.changed, failed: fresh.lastExecution.failed };
 }
 
 /**
  * Undo the last Execute: give every changed work order back to its previous owner
  * (tickets the plan created are unassigned, not deleted) and comment on each.
+ * If some tickets fail, they stay on the Undo list so Undo can be run again.
  */
 export async function undoLastExecution(projectKey) {
   const ds = await requireDataset(projectKey);
   const tree = await getTree(projectKey);
   const last = tree.lastExecution;
-  if (!last || !last.undoable || !last.changes) throw new Error('There is no applied plan to undo.');
+  if (last && last.inProgress && Date.now() - Date.parse(last.at) < EXECUTE_LOCK_MS) throw new Error('A Dispatch plan is still being applied. Wait a minute, then undo.');
+  if (!last || !last.undoable || !last.changes || !last.changes.length) throw new Error('There is no applied plan to undo.');
   const techById = Object.fromEntries(ds.technicians.map((t) => [t.id, t]));
   const results = [];
   await inBatches(last.changes, 6, async (c) => {
     try {
       const backTo = c.created ? null : c.fromAccountId;
       await jira.assignIssue(c.key, backTo); // null = unassigned
-      const name = !c.created && c.fromTechId && techById[c.fromTechId] ? techById[c.fromTechId].name : 'unassigned';
-      await jira.addComment(c.key, [`Dispatch undo of "${last.scenario}": returned to ${name}.`]);
       const wo = ds.workOrders.find((w) => w.id === c.key);
       if (wo) wo.assigneeTechId = c.created ? null : c.fromTechId;
       results.push({ key: c.key, ok: true });
+      const name = !c.created && c.fromTechId && techById[c.fromTechId] ? techById[c.fromTechId].name : 'unassigned';
+      try { await jira.addComment(c.key, [`Dispatch undo of "${last.scenario}": returned to ${name}.`]); } catch (e) { /* the reassignment is what matters */ }
     } catch (e) {
       results.push({ key: c.key, ok: false, error: e.message });
     }
   });
   await store.saveDataset(projectKey, ds);
-  tree.nodes[0].rules = last.previousTodayRules || [];
-  tree.lastExecution = { ...last, undoable: false, undoneAt: new Date().toISOString() };
+  const failedKeys = new Set(results.filter((r) => !r.ok).map((r) => r.key));
+  if (failedKeys.size) {
+    // Keep only the failures so the next Undo retries just those.
+    tree.lastExecution = { ...last, changes: last.changes.filter((c) => failedKeys.has(c.key)), undoable: true, inProgress: false };
+  } else {
+    tree.nodes[0].rules = last.previousTodayRules || [];
+    tree.lastExecution = { ...last, undoable: false, inProgress: false, undoneAt: new Date().toISOString() };
+  }
   await store.saveScenarios(projectKey, tree);
-  return { scenario: last.scenario, restored: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length, results };
+  return { scenario: last.scenario, restored: results.filter((r) => r.ok).length, failed: failedKeys.size, results };
 }
 
 // ---------------------------------------------------------------- name lookups (for the agent)
 
-export function findTech(ds, text) {
-  const q = String(text || '').trim().toLowerCase();
-  if (!q) return null;
-  return ds.technicians.find((t) => t.id.toLowerCase() === q) || ds.technicians.find((t) => t.name.toLowerCase() === q) ||
-    ds.technicians.find((t) => t.name.toLowerCase().split(/\s+/)[0] === q) || ds.technicians.find((t) => t.name.toLowerCase().includes(q)) || null;
+const normName = (s) => String(s == null ? '' : s).toLowerCase().replace(/[#.]/g, '').replace(/\s+/g, ' ').trim();
+
+/** Number of single-letter edits between two short words. */
+function editDistance(a, b) {
+  const row = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = row[0];
+    row[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const tmp = row[j];
+      row[j] = Math.min(row[j] + 1, row[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = tmp;
+    }
+  }
+  return row[b.length];
 }
 
-export function findMachine(ds, text) {
-  const q = String(text || '').trim().toLowerCase().replace(/\s+/g, ' ');
-  if (!q) return null;
-  return ds.machines.find((m) => m.id.toLowerCase() === q) || ds.machines.find((m) => m.name.toLowerCase() === q) ||
-    ds.machines.find((m) => m.name.toLowerCase().replace('#', '').includes(q.replace('#', ''))) || null;
+/**
+ * Match free text to one of `items`. Tiers, first hit wins: exact id, exact name,
+ * first word of the name, partial name, then a close spelling (a typo or two).
+ * Returns { match } for one clear answer, { ambiguous: [names] } when several fit,
+ * { match, fuzzy: true } for a typo fix, or {} when nothing fits.
+ */
+function resolveByName(items, text, wordsOf) {
+  const q = normName(text);
+  if (!q) return {};
+  const tiers = [
+    (it) => normName(it.id) === q,
+    (it) => normName(it.name) === q,
+    (it) => wordsOf(it).slice(0, 1).includes(q),
+    (it) => normName(it.name).includes(q),
+  ];
+  for (const test of tiers) {
+    const hits = items.filter(test);
+    if (hits.length === 1) return { match: hits[0] };
+    if (hits.length > 1) return { ambiguous: hits.map((h) => h.name) };
+  }
+  if (q.length < 3) return {};
+  const allowed = Math.max(1, Math.floor(q.length / 4));
+  const scored = items
+    .map((it) => ({ it, d: Math.min(editDistance(q, normName(it.name)), ...wordsOf(it).map((w) => editDistance(q, w))) }))
+    .filter((s) => s.d <= allowed)
+    .sort((a, b) => a.d - b.d);
+  if (!scored.length) return {};
+  if (scored[1] && scored[1].d === scored[0].d) return { ambiguous: scored.filter((s) => s.d === scored[0].d).map((s) => s.it.name) };
+  return { match: scored[0].it, fuzzy: true };
 }
 
+export const resolveTech = (ds, text) => resolveByName(ds.technicians, text, (t) => normName(t.name).split(' '));
+export const resolveMachine = (ds, text) => resolveByName(ds.machines, text, (m) => [normName(m.name)]);
+
+/** First clear match, or null (also null when several fit). */
+export const findTech = (ds, text) => resolveTech(ds, text).match || null;
+export const findMachine = (ds, text) => resolveMachine(ds, text).match || null;
+
+/** Building names in this dataset (used to explain a bad location). */
+export const buildingsOf = (ds) => [...new Set(ds.machines.map((m) => m.location))];
+
+/** Match a building by name; null when empty, unknown, or when the text fits several buildings. */
 export function normalizeLocation(ds, text) {
-  const q = String(text || '').trim().toLowerCase();
-  const all = [...new Set(ds.machines.map((m) => m.location))];
-  return all.find((l) => l.toLowerCase() === q) || all.find((l) => l.toLowerCase().endsWith(` ${q}`)) || all.find((l) => l.toLowerCase().includes(q)) || null;
+  const q = String(text == null ? '' : text).trim().toLowerCase();
+  if (!q) return null;
+  const all = buildingsOf(ds);
+  const exact = all.find((l) => l.toLowerCase() === q) || all.find((l) => l.toLowerCase().endsWith(` ${q}`));
+  if (exact) return exact;
+  const partial = all.filter((l) => l.toLowerCase().includes(q));
+  return partial.length === 1 ? partial[0] : null;
+}
+
+/**
+ * When a parent already has the maximum number of branches, drop the oldest leaf
+ * branch an AI assistant created there, so a chat is never stuck with no way to
+ * delete anything. Returns the dropped label, or null when nothing could be dropped.
+ */
+export async function makeRoomForAiScenario(projectKey, parentRef) {
+  const tree = await getTree(projectKey);
+  const parent = findScenario(tree, parentRef);
+  if (!parent) return null;
+  const kids = tree.nodes.filter((n) => n.parentId === parent.id);
+  if (kids.length < MAX_CHILDREN) return null;
+  const victim = kids
+    .filter((n) => n.createdBy === 'rovo' && !tree.nodes.some((c) => c.parentId === n.id))
+    .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))[0];
+  if (!victim) return null;
+  tree.nodes = tree.nodes.filter((n) => n.id !== victim.id);
+  await store.saveScenarios(projectKey, tree);
+  return victim.label;
 }
 
 export { requireDataset };
