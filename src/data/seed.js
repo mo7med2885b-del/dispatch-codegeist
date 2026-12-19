@@ -117,9 +117,9 @@ const PROBLEMS = {
 };
 
 const DEFAULT_NAMES = [
-  'Sara', 'Omar', 'Ali', 'Mona', 'Karim', 'Lina', 'Hana', 'Yusuf', 'Nora', 'Tarek', 'Dina', 'Adam',
-  'Layla', 'Ziad', 'Rana', 'Samir', 'Maya', 'Hadi', 'Salma', 'Fadi', 'Noor', 'Amir', 'Jana', 'Walid',
-  'Rami', 'Dalia', 'Sami', 'Reem', 'Khaled', 'Nada', 'Ivan', 'Tess', 'Leo', 'Mira', 'Joel', 'Zara',
+  'Emma', 'James', 'Liam', 'Olivia', 'Jack', 'Mia', 'Grace', 'Ethan', 'Chloe', 'Ryan', 'Megan', 'Tyler',
+  'Hannah', 'Noah', 'Sophie', 'Dylan', 'Ava', 'Caleb', 'Lily', 'Owen', 'Zoe', 'Henry', 'Ella', 'Wyatt',
+  'Brandon', 'Rachel', 'Kyle', 'Paige', 'Cole', 'Kayla', 'Dean', 'Tess', 'Leo', 'Molly', 'Joel', 'Hailey',
 ];
 
 // Six profiles. `variants` are the certification sets handed out in turn.

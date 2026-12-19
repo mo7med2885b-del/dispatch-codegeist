@@ -21,7 +21,7 @@ await test('overview: lists the four goals and says the default', async () => {
 
 await test('simulate: evidence and choices come with the plan', async () => {
   resetMock(); await loadDemo();
-  const r = await simulate({ techniciansOut: 'Omar', machinesDown: 'Pump #3' });
+  const r = await simulate({ techniciansOut: 'James', machinesDown: 'Pump #3' });
   assert.strictEqual(r.ok, true, JSON.stringify(r));
   assert.deepStrictEqual(Object.keys(r.evidence).sort(), ['goal', 'optionsChecked', 'verified']);
   assert.strictEqual(r.evidence.goal, 'balanced');
@@ -45,7 +45,7 @@ await test('simulate: the choices are the numbers the engine gives for each goal
   resetMock(); await loadDemo();
   const { compareGoals } = await import('../src/engine/decide.js');
   const { kvs } = await import('@forge/kvs');
-  const r = await simulate({ techniciansOut: 'Omar, Mona' });
+  const r = await simulate({ techniciansOut: 'James, Olivia' });
   const ds = await kvs.get(`dataset:${KEY}`);
   const rules = (await kvs.get(`scenarios:${KEY}`)).nodes.find((n) => n.id === r.createdScenarioId).rules;
   const cmp = compareGoals(ds, rules, Date.now());
@@ -62,7 +62,7 @@ await test('simulate: the choices are the numbers the engine gives for each goal
 
 await test('simulate: goal changes the plan that is returned', async () => {
   resetMock(); await loadDemo();
-  const r = await simulate({ techniciansOut: 'Omar, Mona', machinesDown: 'Pump #3', goal: 'fewest-changes' });
+  const r = await simulate({ techniciansOut: 'James, Olivia', machinesDown: 'Pump #3', goal: 'fewest-changes' });
   assert.strictEqual(r.ok, true, JSON.stringify(r));
   assert.strictEqual(r.evidence.goal, 'fewest-changes');
   assert.match(r.summary, /goal: Fewest changes/);
@@ -70,17 +70,17 @@ await test('simulate: goal changes the plan that is returned', async () => {
   assert.strictEqual(r.metrics.after.moved, mine.moved);
   assert.strictEqual(r.metrics.after.late, mine.late);
   // the labels of the label-style spelling work too
-  const other = await simulate({ techniciansOut: 'Ali', goal: 'Best match' });
+  const other = await simulate({ techniciansOut: 'Liam', goal: 'Best match' });
   assert.strictEqual(other.evidence.goal, 'best-match');
 });
 
 await test('simulate: a bad goal is refused and no scenario is created', async () => {
   resetMock(); await loadDemo();
-  failsWith(await simulate({ techniciansOut: 'Omar', goal: 'optimal' }), /Unknown goal "optimal".*balanced.*fewest-changes.*least-overtime.*best-match/);
-  failsWith(await simulate({ techniciansOut: 'Omar', goal: { a: 1 } }), /Unknown goal/);
+  failsWith(await simulate({ techniciansOut: 'James', goal: 'optimal' }), /Unknown goal "optimal".*balanced.*fewest-changes.*least-overtime.*best-match/);
+  failsWith(await simulate({ techniciansOut: 'James', goal: { a: 1 } }), /Unknown goal/);
   assert.strictEqual((await service.getState(KEY)).nodes.length, 1, 'nothing saved');
   // empty goal means the default
-  assert.strictEqual((await simulate({ techniciansOut: 'Omar', goal: '' })).evidence.goal, 'balanced');
+  assert.strictEqual((await simulate({ techniciansOut: 'James', goal: '' })).evidence.goal, 'balanced');
 });
 
 await test('explain: says how many options were checked and who the runner-up is', async () => {
@@ -116,7 +116,7 @@ await test('explain: a goal can be passed, a bad one is refused', async () => {
 
 await test('no tool claims optimality in its words', async () => {
   resetMock(); await loadDemo();
-  const outputs = [await overview({}), await simulate({ techniciansOut: 'Omar' }), await explain({ workOrder: 'WO-1' })];
+  const outputs = [await overview({}), await simulate({ techniciansOut: 'James' }), await explain({ workOrder: 'WO-1' })];
   for (const o of outputs) assert.ok(!/optimal|100%|millions/i.test(JSON.stringify(o).replace(/"short":"[^"]*"/g, '')), JSON.stringify(o).slice(0, 200));
 });
 

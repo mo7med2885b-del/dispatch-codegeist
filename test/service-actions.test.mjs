@@ -9,7 +9,7 @@ const failsWith = (r, re) => { isReadable(r); assert.strictEqual(r.ok, false, JS
 // ------------------------------------------------------------ nothing loaded
 await test('fresh install: every tool says to load demo data first', async () => {
   resetMock();
-  for (const call of [overview({}), simulate({ techniciansOut: 'Omar' }), explain({ workOrder: 'WO-1' }), execute({ scenario: 'root' }), undo({}), overview(undefined), execute(null)]) {
+  for (const call of [overview({}), simulate({ techniciansOut: 'James' }), explain({ workOrder: 'WO-1' }), execute({ scenario: 'root' }), undo({}), overview(undefined), execute(null)]) {
     failsWith(await call, /load the demo data first/i);
   }
   assert.strictEqual(mock.calls.length, 0, 'no Jira calls without data');
@@ -37,34 +37,34 @@ await test('overview returns names, scenarios and a one-line summary', async () 
   const r = await overview({});
   assert.strictEqual(r.ok, true);
   assert.match(r.summary, /6 technicians, 10 machines, 20 open work orders/);
-  assert.ok(r.technicians.some((t) => t.name === 'Omar'));
+  assert.ok(r.technicians.some((t) => t.name === 'James'));
 });
 
 // ------------------------------------------------------------ simulate input
 await test('simulate: empty input lists valid names', async () => {
   resetMock(); await loadDemo();
-  failsWith(await simulate({}), /at least one change.*Omar.*Compressor #2/s);
+  failsWith(await simulate({}), /at least one change.*James.*Compressor #2/s);
   failsWith(await simulate({ techniciansOut: '  ,  ' }), /at least one change/);
   failsWith(await simulate(null), /at least one change/);
 });
 
 await test('simulate: unknown technician or machine is explained, nothing is created', async () => {
   resetMock(); await loadDemo();
-  failsWith(await simulate({ techniciansOut: 'Zorro' }), /technician "Zorro" not found \(technicians: Sara, Omar/);
+  failsWith(await simulate({ techniciansOut: 'Zorro' }), /technician "Zorro" not found \(technicians: Emma, James/);
   failsWith(await simulate({ machinesDown: 'Death Star' }), /machine "Death Star" not found \(machines: Pump #3/);
-  failsWith(await simulate({ avoidLocations: 'Omar: Building Z' }), /site "Building Z".*Building A/);
-  failsWith(await simulate({ maxJobs: 'Ali: lots' }), /whole number/);
-  failsWith(await simulate({ maxJobs: 'Ali: -2' }), /whole number/);
+  failsWith(await simulate({ avoidLocations: 'James: Building Z' }), /site "Building Z".*Building A/);
+  failsWith(await simulate({ maxJobs: 'Liam: lots' }), /whole number/);
+  failsWith(await simulate({ maxJobs: 'Liam: -2' }), /whole number/);
   const state = await service.getState(KEY);
   assert.strictEqual(state.nodes.length, 1, 'no scenario was saved');
 });
 
 await test('simulate: misspelling is fixed and reported', async () => {
   resetMock(); await loadDemo();
-  const r = await simulate({ techniciansOut: 'Omer' });
+  const r = await simulate({ techniciansOut: 'Jamas' });
   assert.strictEqual(r.ok, true, JSON.stringify(r));
-  assert.match(r.summary, /read "Omer" as Omar/);
-  assert.match(r.scenario.rules[0], /Omar is out/);
+  assert.match(r.summary, /read "Jamas" as James/);
+  assert.match(r.scenario.rules[0], /James is out/);
 });
 
 await test('simulate: ambiguous names are refused, not guessed', async () => {
@@ -72,20 +72,20 @@ await test('simulate: ambiguous names are refused, not guessed', async () => {
   failsWith(await simulate({ machinesDown: 'Pump' }), /fits several machines: Pump #3, Pump #7/);
   failsWith(await simulate({ machinesDown: 'Compressor' }), /fits several machines/);
   failsWith(await simulate({ techniciansOut: 'a' }), /fits several technicians/);
-  failsWith(await simulate({ avoidLocations: 'Omar: Building' }), /site "Building"/);
-  failsWith(await simulate({ avoidLocations: 'Omar:' }), /site ""/);
+  failsWith(await simulate({ avoidLocations: 'James: Building' }), /site "Building"/);
+  failsWith(await simulate({ avoidLocations: 'James:' }), /site ""/);
 });
 
 await test('simulate: name styles (first name, id, no #, case, extra spaces)', async () => {
   resetMock(); await loadDemo();
-  const r = await simulate({ techniciansOut: ' omar ,T3', machinesDown: 'compressor  2' });
+  const r = await simulate({ techniciansOut: ' james ,T3', machinesDown: 'compressor  2' });
   assert.strictEqual(r.ok, true, JSON.stringify(r));
-  assert.deepStrictEqual(r.scenario.rules.sort(), ['Compressor #2 fails', 'Omar is out', 'Ali is out'].sort());
+  assert.deepStrictEqual(r.scenario.rules.sort(), ['Compressor #2 fails', 'James is out', 'Liam is out'].sort());
 });
 
 await test('simulate: repeated names count once', async () => {
   resetMock(); await loadDemo();
-  const r = await simulate({ techniciansOut: 'Omar, omar; Omar' });
+  const r = await simulate({ techniciansOut: 'James, james; James' });
   assert.strictEqual(r.scenario.rules.length, 1);
 });
 
@@ -114,36 +114,36 @@ await test('simulate: time formats', async () => {
 });
 
 await test('simulate: "Name: time" pair styles', async () => {
-  assert.deepStrictEqual(splitNameAndValue('Sara: 11:00'), { who: 'Sara', when: '11:00' });
-  assert.deepStrictEqual(splitNameAndValue('Sara at 11:00'), { who: 'Sara', when: '11:00' });
-  assert.deepStrictEqual(splitNameAndValue('Sara 11:00'), { who: 'Sara', when: '11:00' });
-  assert.deepStrictEqual(splitNameAndValue('Sara - noon'), { who: 'Sara', when: 'noon' });
-  assert.deepStrictEqual(splitNameAndValue('Ali: +2h'), { who: 'Ali', when: '+2h' });
-  assert.deepStrictEqual(splitNameAndValue('Omar Hassan: 2pm'), { who: 'Omar Hassan', when: '2pm' });
-  assert.deepStrictEqual(splitNameAndValue('Sara'), { who: 'Sara', when: '' });
+  assert.deepStrictEqual(splitNameAndValue('Emma: 11:00'), { who: 'Emma', when: '11:00' });
+  assert.deepStrictEqual(splitNameAndValue('Emma at 11:00'), { who: 'Emma', when: '11:00' });
+  assert.deepStrictEqual(splitNameAndValue('Emma 11:00'), { who: 'Emma', when: '11:00' });
+  assert.deepStrictEqual(splitNameAndValue('Emma - noon'), { who: 'Emma', when: 'noon' });
+  assert.deepStrictEqual(splitNameAndValue('Liam: +2h'), { who: 'Liam', when: '+2h' });
+  assert.deepStrictEqual(splitNameAndValue('James Hassan: 2pm'), { who: 'James Hassan', when: '2pm' });
+  assert.deepStrictEqual(splitNameAndValue('Emma'), { who: 'Emma', when: '' });
 });
 
 await test('simulate: bad times are explained per technician', async () => {
   resetMock(); await loadDemo();
-  failsWith(await simulate({ arrivals: 'Sara: banana' }), /arrival time "banana" for Sara/);
-  failsWith(await simulate({ arrivals: 'Sara' }), /arrival time "Sara" for Sara/);
+  failsWith(await simulate({ arrivals: 'Emma: banana' }), /arrival time "banana" for Emma/);
+  failsWith(await simulate({ arrivals: 'Emma' }), /arrival time "Emma" for Emma/);
   failsWith(await simulate({ departures: 'Nobody: 14:00' }), /technician "Nobody" not found/);
   failsWith(await simulate({ arrivals: ': 11:00' }), /technician|name is missing/);
 });
 
 await test('simulate: arrivals and departures work, timezone failure is a note', async () => {
   resetMock(); await loadDemo();
-  const ok = await simulate({ arrivals: 'Sara: 11:00', departures: 'Ali at 2pm' });
+  const ok = await simulate({ arrivals: 'Emma: 11:00', departures: 'Liam at 2pm' });
   assert.strictEqual(ok.ok, true, JSON.stringify(ok));
   mock.failOn = (method, path) => (path.includes('/myself') ? 401 : null);
-  const r = await simulate({ arrivals: 'Mona: noon' });
+  const r = await simulate({ arrivals: 'Olivia: noon' });
   assert.strictEqual(r.ok, true);
   assert.match(r.summary, /times are read as UTC/);
 });
 
 await test('simulate: plan has names and a one-line summary', async () => {
   resetMock(); await loadDemo();
-  const r = await simulate({ techniciansOut: 'Omar', machinesDown: 'Compressor #2' });
+  const r = await simulate({ techniciansOut: 'James', machinesDown: 'Compressor #2' });
   assert.strictEqual(r.ok, true);
   assert.match(r.summary, /late jobs \d+ -> \d+ \(critical late \d+ -> \d+\), \d+ job\(s\) moved/);
   assert.ok(r.moves.length && typeof r.moves[0].to === 'string' && !/^T\d/.test(r.moves[0].to), 'moves use names, not ids');
@@ -151,13 +151,13 @@ await test('simulate: plan has names and a one-line summary', async () => {
 
 await test('simulate: unknown parent scenario lists the available ones', async () => {
   resetMock(); await loadDemo();
-  failsWith(await simulate({ techniciansOut: 'Omar', parentScenario: 'nope' }), /Scenario "nope" not found. Available: "Today" \(root\)/);
+  failsWith(await simulate({ techniciansOut: 'James', parentScenario: 'nope' }), /Scenario "nope" not found. Available: "Today" \(root\)/);
 });
 
 await test('simulate: a 4th branch replaces the oldest assistant branch instead of dead-ending', async () => {
   resetMock(); await loadDemo();
-  for (const n of ['Omar', 'Ali', 'Mona']) assert.strictEqual((await simulate({ techniciansOut: n })).ok, true);
-  const r = await simulate({ techniciansOut: 'Karim' });
+  for (const n of ['James', 'Liam', 'Olivia']) assert.strictEqual((await simulate({ techniciansOut: n })).ok, true);
+  const r = await simulate({ techniciansOut: 'Jack' });
   assert.strictEqual(r.ok, true, JSON.stringify(r));
   assert.match(r.summary, /removed the oldest assistant what-if/);
   assert.strictEqual((await service.getState(KEY)).nodes.length, 4);
@@ -200,7 +200,7 @@ await test('undo with nothing applied is a clear message', async () => {
 
 await test('execute then repeat: second run changes nothing, undo still works', async () => {
   resetMock(); await loadDemo();
-  const sim = await simulate({ techniciansOut: 'Omar' });
+  const sim = await simulate({ techniciansOut: 'James' });
   const first = await execute({ scenario: sim.createdScenarioId, context: { accountId: 'acc-me' } });
   assert.strictEqual(first.ok, true, JSON.stringify(first));
   assert.ok(first.changed > 0 && first.failed === 0);
@@ -235,7 +235,7 @@ await test('execute: a machine failure creates a ticket; undo unassigns it', asy
 
 await test('execute: two at once, the second is refused', async () => {
   resetMock(); await loadDemo();
-  const sim = await simulate({ techniciansOut: 'Omar' });
+  const sim = await simulate({ techniciansOut: 'James' });
   // Pretend an execute started a few seconds ago and has not finished.
   const { kvs } = await import('@forge/kvs');
   const tree = await kvs.get(`scenarios:${KEY}`);
@@ -253,7 +253,7 @@ await test('execute: two at once, the second is refused', async () => {
 for (const status of [401, 403, 404, 429, 500, 503]) {
   await test(`execute: every Jira call fails with ${status}: readable error, old state kept`, async () => {
     resetMock(); await loadDemo();
-    const sim = await simulate({ techniciansOut: 'Omar' });
+    const sim = await simulate({ techniciansOut: 'James' });
     mock.failOn = (method, path) => (method !== 'GET' ? status : null);
     const r = await execute({ scenario: sim.createdScenarioId });
     failsWith(r, /No work order could be changed/);
@@ -267,7 +267,7 @@ for (const status of [401, 403, 404, 429, 500, 503]) {
 
 await test('execute: partial failure is recorded and Undo restores only what changed', async () => {
   resetMock(); await loadDemo();
-  const sim = await simulate({ techniciansOut: 'Omar' });
+  const sim = await simulate({ techniciansOut: 'James' });
   let n = 0;
   mock.failOn = (method, path) => (method === 'PUT' && path.includes('/assignee') && ++n % 2 === 0 ? 403 : null);
   const r = await execute({ scenario: sim.createdScenarioId });
@@ -285,7 +285,7 @@ await test('execute: partial failure is recorded and Undo restores only what cha
 
 await test('execute: comment failure still counts as changed and stays undoable', async () => {
   resetMock(); await loadDemo();
-  const sim = await simulate({ techniciansOut: 'Omar' });
+  const sim = await simulate({ techniciansOut: 'James' });
   mock.failOn = (method, path) => (path.includes('/comment') ? 500 : null);
   const r = await execute({ scenario: sim.createdScenarioId });
   assert.strictEqual(r.ok, true, JSON.stringify(r));
@@ -296,7 +296,7 @@ await test('execute: comment failure still counts as changed and stays undoable'
 
 await test('undo: Jira failure keeps the failed tickets so Undo can be retried', async () => {
   resetMock(); await loadDemo();
-  const sim = await simulate({ techniciansOut: 'Omar' });
+  const sim = await simulate({ techniciansOut: 'James' });
   const r = await execute({ scenario: sim.createdScenarioId });
   mock.failOn = (method, path) => (method === 'PUT' ? 429 : null);
   const u1 = await undo({});
@@ -312,7 +312,7 @@ await test('undo: Jira failure keeps the failed tickets so Undo can be retried',
 
 await test('execute: storage fails mid-run, the Undo record from earlier batches is kept', async () => {
   resetMock(); await loadDemo();
-  const sim = await simulate({ techniciansOut: 'Omar' });
+  const sim = await simulate({ techniciansOut: 'James' });
   mock.kvFailSet = (key) => key.startsWith('dataset:'); // dataset writes fail, scenario writes work
   const r = await execute({ scenario: sim.createdScenarioId });
   assert.strictEqual(r.ok, true, JSON.stringify(r));
@@ -322,14 +322,14 @@ await test('execute: storage fails mid-run, the Undo record from earlier batches
 
 await test('no action ever leaks a stack trace on odd payloads', async () => {
   resetMock(); await loadDemo();
-  const odd = [undefined, null, {}, { space: 5 }, { techniciansOut: 42 }, { techniciansOut: { a: 1 } }, { techniciansOut: ['Omar', 'Ali'] }, { workOrder: 42 }, { scenario: {} }, { context: null }, { context: { jira: null } }];
+  const odd = [undefined, null, {}, { space: 5 }, { techniciansOut: 42 }, { techniciansOut: { a: 1 } }, { techniciansOut: ['James', 'Liam'] }, { workOrder: 42 }, { scenario: {} }, { context: null }, { context: { jira: null } }];
   for (const p of odd) {
     for (const fn of [overview, simulate, explain, undo]) {
       const r = await fn(p);
       isReadable(r);
     }
   }
-  assert.strictEqual((await simulate({ techniciansOut: ['Omar', 'Ali'] })).ok, true, 'arrays are accepted');
+  assert.strictEqual((await simulate({ techniciansOut: ['James', 'Liam'] })).ok, true, 'arrays are accepted');
 });
 
 finish('service actions');

@@ -24,7 +24,7 @@ function rng(seed) {
   };
 }
 
-const DEFAULT_NAMES = ['Sara', 'Omar', 'Ali', 'Mona', 'Karim', 'Lina'];
+const DEFAULT_NAMES = ['Emma', 'James', 'Liam', 'Olivia', 'Jack', 'Mia'];
 
 // certs, home building, and how strong they are per machine type (speed <1 = faster, sla = on-time rate)
 const TECH_PROFILES = [
@@ -53,7 +53,7 @@ const TYPE_BASE_HOURS = { pump: 2.5, compressor: 3, conveyor: 2.5, hvac: 2, elec
 
 // [machineId, problem, estHours, dueInHours, assigned tech index]
 // Demo story (tuned and checked by the engine tests):
-//  - Omar (T2) starts the day with five urgent jobs, so 3 to 5 jobs are already late
+//  - James (T2) starts the day with five urgent jobs, so 3 to 5 jobs are already late
 //    (1 to 3 of them critical) and one re-plan brings that to 0.
 //  - Every technician holds 3 to 5 jobs and every machine type has at least two
 //    certified people, so if any single technician is out all day the plan keeps

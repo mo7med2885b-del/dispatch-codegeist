@@ -7,7 +7,7 @@ const ds = buildDemoDataset([], now);
 const base = solve(ds, [], now);
 console.log('no change   :', JSON.stringify(base.metrics));
 const r = solve(ds, [{ type: 'techOut', techId: 'T2' }], now);
-console.log('Omar out    :', JSON.stringify(r.metrics));
+console.log('James out    :', JSON.stringify(r.metrics));
 const r2 = solve(ds, [{ type: 'techOut', techId: 'T2' }, { type: 'machineDown', machineId: 'M3' }], now);
 console.log('+Comp#2 down:', JSON.stringify(r2.metrics));
 console.log('moves sample:'); r.moves.slice(0, 4).forEach(m => console.log(' ', m.id, m.machineName, m.fromTechId, '->', m.toTechId, '|', m.reason));
@@ -17,7 +17,7 @@ assert.deepStrictEqual(solve(ds, [{ type: 'techOut', techId: 'T2' }], now), r, '
 const techs = Object.fromEntries(ds.technicians.map(t => [t.id, t]));
 for (const j of r.jobs) if (j.toTechId) { assert.notStrictEqual(j.toTechId, 'T2'); assert(techs[j.toTechId].certs.includes(j.machineType), 'cert broken'); }
 console.log('OK: deterministic, hard rules respected');
-// partial day: Sara (T1) arrives 3h late and Omar (T2) leaves after 2h
+// partial day: Emma (T1) arrives 3h late and James (T2) leaves after 2h
 const r3 = solve(ds, [{ type: 'techAvailableFrom', techId: 'T1', at: new Date(now + 3 * 3600e3).toISOString() }, { type: 'techLeavesAt', techId: 'T2', at: new Date(now + 2 * 3600e3).toISOString() }], now);
 console.log('partial day :', JSON.stringify(r3.metrics));
 for (const j of r3.jobs) {

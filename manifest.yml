@@ -15,8 +15,8 @@ modules:
       prompt: resource:agent-prompts;agent.txt
       conversationStarters:
         - What does today's dispatch look like?
-        - What if Ali, Rami and Dalia are out and Chiller 1 fails?
-        - Dina arrives at 11:00 and Ali leaves at 2pm. Re-plan the day.
+        - What if Liam, Brandon and Rachel are out and Chiller 1 fails?
+        - Megan arrives at 11:00 and Liam leaves at 2pm. Re-plan the day.
         - Why did this work order go to that technician?
         - What would break if any single technician or machine failed?
       actions:
@@ -61,17 +61,17 @@ modules:
           title: Technicians out
           type: string
           required: false
-          description: Comma-separated technician names who are unavailable, e.g. "Ali, Rami".
+          description: Comma-separated technician names who are unavailable, e.g. "Liam, Brandon".
         arrivals:
           title: Late arrivals
           type: string
           required: false
-          description: 'Comma-separated "Name: time" pairs for technicians who arrive late today, e.g. "Dina: 11:00" or "Ali: +2h".'
+          description: 'Comma-separated "Name: time" pairs for technicians who arrive late today, e.g. "Megan: 11:00" or "Liam: +2h".'
         departures:
           title: Early departures
           type: string
           required: false
-          description: 'Comma-separated "Name: time" pairs for technicians who leave early today, e.g. "Ali: 14:00".'
+          description: 'Comma-separated "Name: time" pairs for technicians who leave early today, e.g. "Liam: 14:00".'
         machinesDown:
           title: Machines that fail
           type: string
@@ -81,12 +81,12 @@ modules:
           title: Site limits
           type: string
           required: false
-          description: 'Comma-separated "Name: Site" pairs for technicians who cannot go somewhere, e.g. "Zara: Northside Hospital".'
+          description: 'Comma-separated "Name: Site" pairs for technicians who cannot go somewhere, e.g. "Hailey: Northside Hospital".'
         maxJobs:
           title: Job caps
           type: string
           required: false
-          description: 'Comma-separated "Name: number" pairs limiting how many jobs someone gets, e.g. "Dina: 3".'
+          description: 'Comma-separated "Name: number" pairs limiting how many jobs someone gets, e.g. "Megan: 3".'
         parentScenario:
           title: Parent scenario
           type: string

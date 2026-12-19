@@ -35,7 +35,7 @@ await test('resolveGoal: ids, labels and spaces work; empty is balanced; unknown
 
 await test('execute: default goal is balanced; every comment has the evidence line with the real count', async () => {
   resetMock(); await loadDemo();
-  const sim = await simulate({ techniciansOut: 'Omar' });
+  const sim = await simulate({ techniciansOut: 'James' });
   const r = await execute({ scenario: sim.createdScenarioId, context: { accountId: 'acc-me' } });
   assert.strictEqual(r.ok, true, JSON.stringify(r));
   assert.strictEqual(r.goal, 'balanced');
@@ -52,7 +52,7 @@ await test('execute: default goal is balanced; every comment has the evidence li
 
 await test('execute: lastExecution stores goal, optionsChecked and certificate (also in the UI state)', async () => {
   resetMock(); await loadDemo();
-  const sim = await simulate({ techniciansOut: 'Omar' });
+  const sim = await simulate({ techniciansOut: 'James' });
   const r = await execute({ scenario: sim.createdScenarioId, goal: 'least-overtime' });
   assert.strictEqual(r.ok, true, JSON.stringify(r));
   const last = (await service.getState(KEY)).lastExecution;
@@ -67,7 +67,7 @@ await test('execute: the plan written is the plan for the chosen goal', async ()
   const outcome = {};
   for (const goal of ['balanced', 'fewest-changes', 'least-overtime', 'best-match']) {
     resetMock(); await loadDemo();
-    const sim = await simulate({ techniciansOut: 'Omar, Mona', machinesDown: 'Pump #3' });
+    const sim = await simulate({ techniciansOut: 'James, Olivia', machinesDown: 'Pump #3' });
     // What the engine gives for this goal on the stored data, planned independently of Execute.
     const tree = await kv(`scenarios:${KEY}`);
     const ds = await kv(`dataset:${KEY}`);
@@ -86,7 +86,7 @@ await test('execute: the plan written is the plan for the chosen goal', async ()
 
 await test('execute: an unknown goal is refused before anything is written', async () => {
   resetMock(); await loadDemo();
-  const sim = await simulate({ techniciansOut: 'Omar' });
+  const sim = await simulate({ techniciansOut: 'James' });
   const calls = mock.calls.length;
   const r = await execute({ scenario: sim.createdScenarioId, goal: 'fastest' });
   assert.strictEqual(r.ok, false);
@@ -101,7 +101,7 @@ await test('execute: an unknown goal is refused before anything is written', asy
 
 await test('page resolver: goal is optional, a bad goal gives { ok:false, error }', async () => {
   resetMock(); await loadDemo();
-  const sim = await simulate({ techniciansOut: 'Omar' });
+  const sim = await simulate({ techniciansOut: 'James' });
   const logged = console.error; console.error = () => {}; // the resolver logs every error it turns into a message
   const bad = await call('executeScenario', { scenarioId: sim.createdScenarioId, goal: 'nope' });
   console.error = logged;
@@ -115,7 +115,7 @@ await test('page resolver: goal is optional, a bad goal gives { ok:false, error 
   assert.ok(good.data.optionsChecked > 1000);
   // No goal at all still works (balanced): run a second plan after undo.
   assert.strictEqual((await call('undoLastExecution', {})).ok, true);
-  const sim2 = await simulate({ techniciansOut: 'Ali' });
+  const sim2 = await simulate({ techniciansOut: 'Liam' });
   const plain = await call('executeScenario', { scenarioId: sim2.createdScenarioId });
   assert.strictEqual(plain.ok, true, JSON.stringify(plain));
   assert.strictEqual(plain.data.goal, 'balanced');
@@ -123,7 +123,7 @@ await test('page resolver: goal is optional, a bad goal gives { ok:false, error 
 
 await test('undo after a goal execute restores everything and keeps the record of the goal', async () => {
   resetMock(); await loadDemo();
-  const sim = await simulate({ techniciansOut: 'Omar' });
+  const sim = await simulate({ techniciansOut: 'James' });
   const r = await execute({ scenario: sim.createdScenarioId, goal: 'fewest-changes' });
   assert.strictEqual(r.ok, true, JSON.stringify(r));
   const u = await undo({});

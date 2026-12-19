@@ -83,7 +83,7 @@ export function parseTime(text, timeZone, now = Date.now()) {
   return new Date(guess - tzOffset(tz, guess)).toISOString();
 }
 
-/** "Sara: 11:00", "Sara at 11:00", "Sara 11:00", "Sara - noon" -> { who, when }. */
+/** "Emma: 11:00", "Emma at 11:00", "Emma 11:00", "Emma - noon" -> { who, when }. */
 export function splitNameAndValue(pair) {
   const sep = pair.match(/^(.+?[^\d\s:])\s*(?::|=|@|\bat\b|\bfrom\b|\buntil\b|\btill\b|\bby\b|\s-\s)\s*(.+)$/i);
   if (sep) return { who: sep[1].trim(), when: sep[2].trim() };
@@ -119,7 +119,7 @@ export function parseRules(ds, payload, timeZone) {
     return null;
   };
 
-  // "Sara: 11:00" (arrives) / "Omar: 14:00" (leaves)
+  // "Emma: 11:00" (arrives) / "James: 14:00" (leaves)
   for (const [field, type, verb] of [['arrivals', 'techAvailableFrom', 'arrival'], ['departures', 'techLeavesAt', 'departure']]) {
     for (const pair of list(payload[field])) {
       const { who, when } = splitNameAndValue(pair);
@@ -137,7 +137,7 @@ export function parseRules(ds, payload, timeZone) {
     const m = machine(name);
     if (m) rules.push({ type: 'machineDown', machineId: m.id });
   }
-  // "Sara: Cold Store"
+  // "Emma: Cold Store"
   for (const pair of list(payload.avoidLocations)) {
     const { who, when: where } = splitNameAndValue(pair);
     const t = tech(who);
@@ -146,7 +146,7 @@ export function parseRules(ds, payload, timeZone) {
     if (loc) rules.push({ type: 'techAvoidLocation', techId: t.id, location: loc });
     else problems.push(`site "${where}" for ${t.name} not found (sites: ${service.sitesOf(ds).join(', ')})`);
   }
-  // "Ali: 3"
+  // "Liam: 3"
   for (const pair of list(payload.maxJobs)) {
     const { who, when: n } = splitNameAndValue(pair);
     const t = tech(who);

@@ -128,7 +128,7 @@ export function AddWhatIf({ state, parent, onCreate, busy }) {
       )}
       <label className="field">
         <span>Name (optional)</span>
-        <input placeholder="e.g. Sara sick day" value={label} onChange={(e) => setLabel(e.target.value)} />
+        <input placeholder="e.g. Emma sick day" value={label} onChange={(e) => setLabel(e.target.value)} />
       </label>
       <button className="btn primary" onClick={submit} disabled={busy}>{busy && <span className="spinner" />}Add what-if branch</button>
     </div>

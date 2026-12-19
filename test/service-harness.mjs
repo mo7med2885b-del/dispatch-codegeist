@@ -14,7 +14,7 @@ export const actions = await import('../src/actions.js');
 export const service = await import('../src/service.js');
 export const { buildDemoDataset } = await import('./fixtures/seed-factory.js');
 
-const NAMES = ['Sara', 'Omar', 'Ali', 'Mona', 'Karim', 'Lina'];
+const NAMES = ['Emma', 'James', 'Liam', 'Olivia', 'Jack', 'Mia'];
 export const KEY = 'FAC';
 
 /** Empty everything: a freshly installed app. */
