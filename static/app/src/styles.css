@@ -410,3 +410,14 @@ table.grid tr.clickable:focus-visible { outline: 2px solid var(--c-brand); outli
 .execute-inline .confirm-text ul { margin: 6px 0 0; padding-left: 18px; }
 .execute-inline .confirm-text li { margin: 3px 0; font-size: 13px; }
 .execute-inline .confirm-actions { display: flex; gap: 8px; align-items: center; }
+/* ---------- setup: long lists ---------- */
+.setup-head { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 4px; }
+.setup-head h3 { margin: 0; }
+.setup-head .count { font-size: 12px; font-weight: 600; color: var(--c-subtle); background: var(--c-neutral-bg); border-radius: 10px; padding: 1px 8px; margin-left: 6px; }
+.setup-head .filter { width: 200px; }
+.check-inline { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--c-subtle); }
+/* The column titles stay visible under the Save bar while a long list scrolls. */
+.setup-table th { position: sticky; top: 52px; z-index: 4; background: var(--c-raised, #fff); }.setup-table td:last-child { white-space: nowrap; }
+.setup-table td:first-child { white-space: nowrap; }
+.muted.nowrap { white-space: nowrap; }
+.setup-table .cert-grid { min-width: 330px; }

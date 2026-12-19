@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { call, fmtDay } from './api';
 
-const TYPES = ['pump', 'compressor', 'conveyor', 'hvac', 'electrical', 'forklift'];
 const CRIT = ['critical', 'high', 'normal'];
 
 /**
@@ -15,6 +14,11 @@ export default function SetupView({ server, onSaved, notify }) {
   const [users, setUsers] = useState(null);
   const [saving, setSaving] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
+  // Certifications are machine types, so the choices come from the machines in this data.
+  const types = useMemo(() => [...new Set(server.machines.map((m) => m.type))].sort(), [server.machines]);
+  const [techFilter, setTechFilter] = useState('');
+  const [onlyUnlinked, setOnlyUnlinked] = useState(false);
+  const [machineFilter, setMachineFilter] = useState('');
   const sites = useMemo(() => [...new Set(server.machines.map((m) => m.location))].sort(), [server.machines]);
 
   // Saving reloads the data, which remounts this view: don't update state after that.
@@ -24,6 +28,12 @@ export default function SetupView({ server, onSaved, notify }) {
 
   const dirty = JSON.stringify({ techs: techs.map(({ id, certs, location, shiftHours, accountId }) => ({ id, certs, location, shiftHours, accountId })), machines: machines.map(({ id, criticality, location }) => ({ id, criticality, location })), slaSource })
     !== JSON.stringify({ techs: server.technicians.map(({ id, certs, location, shiftHours, accountId }) => ({ id, certs, location, shiftHours: shiftHours || 8, accountId })), machines: server.machines.map(({ id, criticality, location }) => ({ id, criticality, location })), slaSource: server.settings.slaSource });
+
+  // The filters only change what is listed: edits and Save always use the full lists.
+  const q = techFilter.trim().toLowerCase();
+  const visibleTechs = techs.filter((t) => (!q || t.name.toLowerCase().includes(q)) && (!onlyUnlinked || !t.accountId));
+  const mq = machineFilter.trim().toLowerCase();
+  const visibleMachines = machines.filter((m) => !mq || m.name.toLowerCase().includes(mq) || m.location.toLowerCase().includes(mq));
 
   const setTech = (id, patch) => setTechs((ts) => ts.map((t) => (t.id === id ? { ...t, ...patch } : t)));
   const toggleCert = (t, type) => setTech(t.id, { certs: t.certs.includes(type) ? t.certs.filter((c) => c !== type) : [...t.certs, type] });
@@ -57,14 +67,20 @@ export default function SetupView({ server, onSaved, notify }) {
       </div>
 
       <div className="card">
-        <h3>Technicians</h3>
+        <div className="setup-head">
+          <h3>Technicians <span className="count">{visibleTechs.length === techs.length ? techs.length : `${visibleTechs.length} of ${techs.length}`}</span></h3>
+          <div className="spacer" />
+          <label className="check-inline"><input type="checkbox" checked={onlyUnlinked} onChange={(e) => setOnlyUnlinked(e.target.checked)} />Not linked only ({techs.filter((t) => !t.accountId).length})</label>
+          <input className="input filter" type="search" placeholder="Filter by name" aria-label="Filter technicians by name" value={techFilter} onChange={(e) => setTechFilter(e.target.value)} />
+        </div>
         <div className="muted" style={{ marginBottom: 8 }}>Link each technician to a person on this site so Execute can assign tickets to them. Certifications decide which machines they may work on.</div>
-        <table className="grid">
+        <table className="grid setup-table">
           <thead><tr><th>Technician</th><th>Jira user</th><th>Certified for</th><th>Home site</th><th>Shift</th></tr></thead>
           <tbody>
-            {techs.map((t) => (
+            {visibleTechs.length === 0 && <tr><td colSpan={5} className="muted">No technician matches this filter.</td></tr>}
+            {visibleTechs.map((t) => (
               <tr key={t.id}>
-                <td><strong>{t.name}</strong>{!t.accountId && <div className="muted">not linked: tickets can't be assigned</div>}</td>
+                <td><strong>{t.name}</strong>{!t.accountId && <div className="muted nowrap" title="Not linked to a Jira user: Execute only adds a comment to this person's tickets">not linked: comment only</div>}</td>
                 <td>
                   <select className="input" value={t.accountId || ''} onChange={(e) => setTech(t.id, { accountId: e.target.value || null, name: e.target.value ? ((users || []).find((u) => u.accountId === e.target.value) || {}).displayName || t.name : t.name })}>
                     <option value="">Not linked</option>
@@ -74,7 +90,7 @@ export default function SetupView({ server, onSaved, notify }) {
                 </td>
                 <td>
                   <div className="cert-grid">
-                    {TYPES.map((type) => (
+                    {types.map((type) => (
                       <label key={type} className={`check-pill sm ${t.certs.includes(type) ? 'on' : ''}`}>
                         <input type="checkbox" checked={t.certs.includes(type)} onChange={() => toggleCert(t, type)} />{type}
                       </label>
@@ -94,12 +110,17 @@ export default function SetupView({ server, onSaved, notify }) {
       </div>
 
       <div className="card">
-        <h3>Machines</h3>
+        <div className="setup-head">
+          <h3>Machines <span className="count">{visibleMachines.length === machines.length ? machines.length : `${visibleMachines.length} of ${machines.length}`}</span></h3>
+          <div className="spacer" />
+          <input className="input filter" type="search" placeholder="Filter by name or site" aria-label="Filter machines by name or site" value={machineFilter} onChange={(e) => setMachineFilter(e.target.value)} />
+        </div>
         <div className="muted" style={{ marginBottom: 8 }}>Critical machines are always repaired first. Open work orders follow their machine's criticality.</div>
-        <table className="grid">
+        <table className="grid setup-table">
           <thead><tr><th>Machine</th><th>Type</th><th>Criticality</th><th>Site</th></tr></thead>
           <tbody>
-            {machines.map((m) => (
+            {visibleMachines.length === 0 && <tr><td colSpan={4} className="muted">No machine matches this filter.</td></tr>}
+            {visibleMachines.map((m) => (
               <tr key={m.id}>
                 <td><strong>{m.name}</strong></td>
                 <td>{m.type}</td>

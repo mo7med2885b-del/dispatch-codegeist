@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { fmtTime } from './api';
 
 const HOUR = 3600 * 1000;
@@ -62,9 +62,24 @@ export function Hero({ plan, outNames, action, solveMs, onStress }) {
 /** Technician cards: status chips, day load, Teamwork Graph context. Click opens the person panel. */
 export function TeamCards({ technicians, plan, teamContext, rules, chipsFor, onOpen }) {
   const loads = Object.fromEntries(plan.techLoads.map((l) => [l.techId, l]));
+  const [showAll, setShowAll] = useState(false);
+  // A big team would fill the screen: by default show the busiest people, plus anyone with a
+  // change set today (out, part of the day, site or job limit). "Show all" lists everyone.
+  const SHOWN = 10;
+  const hoursOf = (t) => (loads[t.id] ? loads[t.id].hours : 0);
+  const changed = (t) => chipsFor(rules, t.id).length > 0;
+  let visible = technicians;
+  if (!showAll && technicians.length > SHOWN + 2) {
+    const pinned = technicians.filter(changed);
+    const fill = technicians.filter((t) => !changed(t)).sort((a, b) => hoursOf(b) - hoursOf(a)).slice(0, Math.max(0, SHOWN - pinned.length));
+    const keep = new Set([...pinned, ...fill].map((t) => t.id));
+    visible = technicians.filter((t) => keep.has(t.id));
+  }
+  const hidden = technicians.length - visible.length;
   return (
+    <>
     <div className="team-grid">
-      {technicians.map((t) => {
+      {visible.map((t) => {
         const chips = chipsFor(rules, t.id);
         const out = chips.some((c) => c.kind === 'out');
         const l = loads[t.id] || { jobs: 0, hours: 0, overtime: 0 };
@@ -101,6 +116,13 @@ export function TeamCards({ technicians, plan, teamContext, rules, chipsFor, onO
         );
       })}
     </div>
+    {(hidden > 0 || showAll) && technicians.length > SHOWN + 2 && (
+      <div className="team-more">
+        <button className="btn" onClick={() => setShowAll(!showAll)}>{showAll ? `Show only the ${SHOWN} busiest` : `Show all ${technicians.length} technicians`}</button>
+        {!showAll && <span className="muted">Showing the {visible.length} busiest and anyone with a change today.</span>}
+      </div>
+    )}
+    </>
   );
 }
 

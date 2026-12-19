@@ -109,11 +109,15 @@ export function PlanTable({ plan, technicians }) {
 
 /** Warnings worth a human look before executing. */
 export function Flags({ flags }) {
+  const [all, setAll] = useState(false);
   if (!flags || !flags.length) return null;
+  const LIMIT = 5; // a big team can produce dozens of notes: show the first few
+  const shown = all ? flags : flags.slice(0, LIMIT);
   return (
     <div className="banner warning">
-      <strong>Worth a look:</strong>
-      <ul className="flags">{flags.map((f) => <li key={f}>{f}</li>)}</ul>
+      <strong>Worth a look{flags.length > LIMIT ? ` (${flags.length})` : ''}:</strong>
+      <ul className="flags">{shown.map((f) => <li key={f}>{f}</li>)}</ul>
+      {flags.length > LIMIT && <button className="link" onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${flags.length}`}</button>}
     </div>
   );
 }
