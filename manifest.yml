@@ -44,7 +44,7 @@ modules:
       name: Dispatch overview
       function: overview
       actionVerb: GET
-      description: Lists technicians (with certifications), machines, saved what-if scenarios, today's late-job numbers and the planning goals (balanced is the default) for the maintenance service space. Call this first to learn exact technician and machine names, scenario ids and goals.
+      description: Lists technicians (with certifications), machines, what-if scenarios, today's late jobs and the planning goals (balanced is the default). Call this first to learn exact names, scenario ids and goals.
       inputs:
         space:
           title: Service space key
@@ -55,7 +55,7 @@ modules:
       name: Simulate what-if
       function: simulate
       actionVerb: CREATE
-      description: Creates a what-if scenario (a branch of the scenario tree) and returns the best plan the engine found for it - late jobs before and after, jobs moved with reasons, and warnings - plus how many options were checked, whether the plan was verified, and the plans for each goal side by side (choices, with one marked recommended). Use exact names from the overview.
+      description: Creates a what-if scenario and returns the best plan found, with late jobs before and after, moves with reasons, options checked, verification and the plan for each goal (choices, one recommended). Use exact names from the overview.
       inputs:
         techniciansOut:
           title: Technicians out
@@ -137,7 +137,7 @@ modules:
       name: Execute dispatch plan
       function: execute
       actionVerb: UPDATE
-      description: Applies a scenario's plan in Jira - creates tickets for simulated breakdowns, reassigns moved work orders and comments the reason on each, with how many options were checked and whether the plan was verified. Optional goal picks which plan to apply. Only run after the user explicitly approves.
+      description: Applies a scenario's plan in Jira - creates tickets for simulated breakdowns, reassigns moved work orders and comments the reason and the options checked on each. Optional goal picks the plan. Only run after the user explicitly approves.
       inputs:
         scenario:
           title: Scenario
@@ -223,6 +223,15 @@ permissions:
       - unsafe-inline
 
 app:
+  # Rovo metadata (needed for apps with a rovo:mcp module): helps people and AI agents find these tools.
+  # Limits from the Forge docs: tag up to 8 characters, description up to 100, keywords up to 50 in total.
+  rovo:
+    tag: dispatch
+    description: Re-plans maintenance work orders across technicians, explains the plan, applies it in Jira
+    keywords:
+      - maintenance
+      - work-orders
+      - scheduling
   runtime:
     name: nodejs24.x
     memoryMB: 256

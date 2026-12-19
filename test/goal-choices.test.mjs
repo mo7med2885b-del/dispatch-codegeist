@@ -120,6 +120,22 @@ await test('no tool claims optimality in its words', async () => {
   for (const o of outputs) assert.ok(!/optimal|100%|millions/i.test(JSON.stringify(o).replace(/"short":"[^"]*"/g, '')), JSON.stringify(o).slice(0, 200));
 });
 
+await test('manifest: action descriptions fit the 255-character limit and app.rovo follows the Forge limits', () => {
+  const text = readFileSync(new URL('../manifest.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  // Action and input descriptions (forge lint refuses more than 255 characters).
+  for (const m of text.matchAll(/^\s+description: (.*)$/gm)) {
+    const value = m[1].replace(/^'(.*)'$/, '$1');
+    if (/^\s+description:/.test(m[0]) && m.index < text.indexOf('\nfunction:') ) assert.ok(value.length <= 255, `${value.length} characters: ${value.slice(0, 60)}`);
+  }
+  const rovo = text.match(/\napp:\n(?:  #.*\n)*  rovo:\n    tag: (.+)\n    description: (.+)\n    keywords:\n((?:      - .+\n)+)/);
+  assert.ok(rovo, 'app.rovo is defined');
+  const [, tag, description, keywordLines] = rovo;
+  const keywords = keywordLines.trim().split('\n').map((l) => l.replace(/^\s*- /, ''));
+  assert.ok(tag.length <= 8, 'tag up to 8 characters');
+  assert.ok(description.length <= 100, `description up to 100 characters, got ${description.length}`);
+  assert.ok(keywords.join('').length <= 50, 'keywords up to 50 characters in total');
+});
+
 await test('manifest: simulate, explain and execute take an optional goal; the prompt tells the agent how to use it', () => {
   const text = readFileSync(new URL('../manifest.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   for (const key of ['dispatch-simulate', 'dispatch-explain', 'dispatch-execute']) {
