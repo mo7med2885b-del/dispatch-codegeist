@@ -90,17 +90,6 @@ table.grid tr.clickable:hover td { background: var(--c-sunken); }
 .banner.warning { background: var(--c-warning-bg); color: var(--c-warning); }
 
 .tree-layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; }
-.tree-scroll { overflow: auto; background: var(--c-sunken); border-radius: 8px; padding: 8px; min-height: 360px; }
-.tree-node rect { fill: var(--c-raised); stroke: var(--c-border); stroke-width: 1.5; }
-.tree-node.selected rect { stroke: var(--c-selected-border); stroke-width: 2.5; fill: var(--c-selected); }
-.tree-node { cursor: pointer; }
-.tree-node text { fill: var(--c-text); font-size: 12px; }
-.tree-node .t-title { font-weight: 600; font-size: 13px; }
-.tree-node .t-sub { fill: var(--c-subtlest); font-size: 11px; }
-.tree-node .t-good { fill: var(--c-success); font-weight: 600; }
-.tree-node .t-bad { fill: var(--c-danger); font-weight: 600; }
-.tree-node .t-ai { fill: var(--c-discovery); font-size: 10px; font-weight: 700; }
-.tree-edge { stroke: var(--c-subtlest); stroke-width: 1.5; fill: none; }
 
 .form { display: grid; gap: 8px; }
 .form select, .form input, .form textarea { width: 100%; padding: 6px 8px; border: 2px solid var(--c-border); border-radius: 4px; background: var(--c-surface); color: var(--c-text); font: inherit; box-sizing: border-box; }
@@ -285,3 +274,126 @@ table.grid tr.row-selected td { background: var(--c-selected); }
 .cert-grid { display: flex; flex-wrap: wrap; gap: 4px; }
 .check-pill.sm { padding: 2px 8px; font-size: 12px; }
 .danger-zone { border-color: var(--c-danger-bg); }
+
+/* ---------- what-if tree (TreeCanvas.js, TreeStats.js) ---------- */
+:root {
+  --c-ring-good: var(--ds-border-success, #22a06b);
+  --c-ring-warn: var(--ds-border-accent-orange, #e56910);
+  --c-ring-bad: var(--ds-border-danger, #e2483d);
+  --c-gold: #f5cd47;
+  --c-gold-ink: #533f04;
+}
+.tree-layout { align-items: start; }
+.tree-card { margin-bottom: 0; padding: 16px 16px 12px; }
+.tree-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 10px; }
+.tree-head h3 { margin: 0 0 2px; }
+.tree-wrap { position: relative; }
+.tree-scroll { overflow-x: auto; overflow-y: hidden; border-radius: 8px; padding: 4px 0 8px; background-color: var(--c-sunken); background-image: radial-gradient(var(--c-border) 1px, transparent 1px); background-size: 18px 18px; }
+.tree-svg { display: block; width: 100%; height: auto; margin: 0 auto; overflow: visible; }
+
+/* edges draw themselves; nodes pop in */
+.tree-edge { stroke: var(--c-subtlest); stroke-opacity: 0.55; stroke-width: 2; fill: none; stroke-linecap: round; stroke-dasharray: 1; animation: tree-draw 0.5s ease-out both; }
+.tree-edge.ghost { stroke-dasharray: 4 5; animation: none; }
+.tree-flow { fill: none; stroke: var(--c-brand); stroke-width: 3.5; stroke-linecap: round; stroke-dasharray: 0.12 1.1; animation: tree-flow 1.9s linear infinite; animation-fill-mode: backwards; pointer-events: none; }
+.tree-pop { animation: tree-pop 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.25) both; }
+@keyframes tree-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes tree-pop { from { opacity: 0; transform: scale(0.4); } to { opacity: 1; transform: scale(1); } }
+@keyframes tree-flow { from { stroke-dashoffset: 0.12; } to { stroke-dashoffset: -1; } }
+@keyframes tree-halo { 0%, 100% { opacity: 0.2; } 50% { opacity: 0.65; } }
+@keyframes tree-fade { from { opacity: 0; } to { opacity: 1; } }
+
+/* nodes */
+.tree-node { cursor: pointer; outline: none; }
+.tree-node.v-good { --ring: var(--c-ring-good); }
+.tree-node.v-warn { --ring: var(--c-ring-warn); }
+.tree-node.v-bad { --ring: var(--c-ring-bad); }
+.tree-node .t-hit { fill: transparent; }
+.tree-node .t-fill { fill: var(--c-raised); }
+.tree-node .t-ring { fill: none; stroke: var(--ring); stroke-width: 4; }
+.tree-node .t-disc { transition: transform 0.15s ease-out, filter 0.2s; }
+.tree-node:hover .t-disc, .tree-node:focus-visible .t-disc { transform: scale(1.07); }
+.tree-node.selected .t-fill { fill: var(--c-selected); }
+.tree-node.selected .t-disc { filter: drop-shadow(0 0 7px var(--ring)); }
+.tree-node .t-halo { fill: none; stroke: var(--c-brand); stroke-width: 2; animation: tree-halo 2.2s ease-in-out infinite; }
+.tree-node .t-ai-ring { fill: none; stroke: var(--c-discovery); stroke-width: 2; }
+.tree-node .t-focus { fill: none; stroke: var(--c-brand); stroke-width: 2.5; stroke-dasharray: 5 4; opacity: 0; }
+.tree-node:focus-visible .t-focus { opacity: 1; }
+.tree-node text { fill: var(--c-text); font-size: 12px; pointer-events: none; }
+.tree-node .t-num { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.tree-node .t-num .t-good { fill: var(--c-success); }
+.tree-node .t-num .t-bad { fill: var(--c-danger); }
+.tree-node .t-arrow { fill: var(--c-subtlest); font-size: 11px; font-weight: 400; }
+.tree-node .t-numcap { fill: var(--c-subtlest); font-size: 9px; text-transform: uppercase; letter-spacing: 0.06em; }
+.tree-node .t-title { font-weight: 600; font-size: 12.5px; }
+.tree-node .t-verdict { font-size: 11px; font-weight: 600; }
+.tree-node .t-verdict.good { fill: var(--c-success); }
+.tree-node .t-verdict.warn { fill: var(--c-warning); }
+.tree-node .t-verdict.bad { fill: var(--c-danger); }
+.tree-node .t-sub { fill: var(--c-subtlest); font-size: 11px; }
+.t-crown circle { fill: var(--c-gold); stroke: var(--c-gold-ink); stroke-width: 1.2; }
+.t-crown path { fill: var(--c-gold-ink); }
+.t-tag-ai rect { fill: var(--c-discovery); }
+.tree-node .t-tag-ai text { fill: var(--c-on-brand); font-size: 10px; font-weight: 700; }
+.t-tag-stress circle { fill: #f9a53a; stroke: #5f3811; stroke-width: 1.2; }
+.t-tag-stress path { fill: #5f3811; }
+
+/* empty state */
+.tree-ghost { cursor: pointer; outline: none; }
+.tree-ghost circle { fill: var(--c-raised); stroke: var(--c-brand); stroke-width: 2; stroke-dasharray: 5 5; }
+.tree-ghost path { stroke: var(--c-brand); stroke-width: 2.5; stroke-linecap: round; fill: none; }
+.tree-ghost text { fill: var(--c-brand); font-size: 12px; font-weight: 600; }
+.tree-ghost:hover circle, .tree-ghost:focus-visible circle { fill: var(--c-selected); }
+.tree-empty { display: grid; gap: 8px; justify-items: center; text-align: center; padding: 12px 8px 4px; color: var(--c-subtle); }
+.tree-empty strong { color: var(--c-text); font-size: 15px; }
+.tree-empty span { max-width: 460px; }
+
+/* hover card */
+.tree-tip { position: absolute; z-index: 20; width: 280px; max-width: calc(100% - 8px); transform: translateX(-50%); pointer-events: none; background: var(--ds-surface-overlay, #fff); color: var(--c-text); border: 1px solid var(--c-border); border-radius: 8px; box-shadow: 0 8px 20px rgba(9, 30, 66, 0.28); padding: 10px 12px; font-size: 12px; animation: tree-fade 0.12s ease-out; }
+.tree-tip.above { transform: translate(-50%, -100%); }
+.tree-tip-title { font-weight: 700; font-size: 13px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.tree-tip-sub { color: var(--c-subtle); margin-top: 2px; }
+.tree-tip-grid { display: grid; grid-template-columns: auto 1fr; gap: 2px 14px; margin: 8px 0 0; }
+.tree-tip-grid dt { color: var(--c-subtlest); }
+.tree-tip-grid dd { margin: 0; font-weight: 600; text-align: right; }
+.tree-tip-flags { margin: 8px 0 0; padding-left: 16px; color: var(--c-warning); }
+.tree-tip-flags .more { list-style: none; margin-left: -16px; color: var(--c-subtlest); }
+
+/* legend */
+.tree-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin-top: 10px; font-size: 11px; color: var(--c-subtle); }
+.tree-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.lg-ring { width: 11px; height: 11px; border-radius: 50%; border: 3px solid; display: inline-block; box-sizing: border-box; }
+.lg-ring.good { border-color: var(--c-ring-good); }
+.lg-ring.warn { border-color: var(--c-ring-warn); }
+.lg-ring.bad { border-color: var(--c-ring-bad); }
+.lg-ai { font-style: normal; font-size: 9px; font-weight: 700; background: var(--c-discovery); color: var(--c-on-brand); border-radius: 8px; padding: 0 5px; }
+.lg-stress, .lg-crown { font-style: normal; font-size: 10px; width: 16px; height: 16px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; }
+.lg-stress { background: #f9a53a; color: #5f3811; }
+.lg-crown { background: var(--c-gold); color: var(--c-gold-ink); }
+
+/* engine proof strip */
+.tree-proof { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: baseline; margin-bottom: 10px; padding: 8px 12px; border-radius: 8px; background: linear-gradient(90deg, var(--c-selected), var(--c-sunken)); border: 1px solid var(--c-border); font-size: 13px; color: var(--c-subtle); }
+.tree-proof-tag { display: inline-flex; align-items: center; gap: 5px; align-self: center; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--c-brand); }
+.tree-proof-item strong { color: var(--c-text); font-size: 15px; font-variant-numeric: tabular-nums; }
+.tree-proof-item.hero strong { color: var(--c-brand); font-size: 20px; }
+.tree-proof-extra { font-size: 11px; color: var(--c-subtlest); }
+.tree-proof-note { font-size: 11px; font-weight: 600; color: var(--c-subtle); }
+
+/* side column, compare table, form */
+.tree-layout > div:last-child .card { padding: 14px; margin-bottom: 12px; }
+.tree-layout > div:last-child .card:last-child { margin-bottom: 0; }
+.table-scroll { overflow-x: auto; }
+.dot-verdict { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 8px; }
+.dot-verdict.good { background: var(--c-ring-good); }
+.dot-verdict.warn { background: var(--c-ring-warn); }
+.dot-verdict.bad { background: var(--c-ring-bad); }
+table.grid tr.clickable:focus-visible { outline: 2px solid var(--c-brand); outline-offset: -2px; }
+.form .field { display: grid; gap: 3px; }
+.form .field > span { font-size: 12px; font-weight: 600; color: var(--c-subtle); }
+.form select:focus-visible, .form input:focus-visible, .form textarea:focus-visible { outline: 2px solid var(--c-brand); outline-offset: 1px; border-color: transparent; }
+
+@media (prefers-reduced-motion: reduce) {
+  .tree-edge, .tree-pop, .tree-node .t-halo, .tree-tip { animation: none; }
+  .tree-flow { display: none; }
+  .tree-node .t-disc { transition: none; }
+  .tree-node .t-halo { opacity: 0.5; }
+}

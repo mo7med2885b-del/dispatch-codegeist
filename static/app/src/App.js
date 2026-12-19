@@ -51,11 +51,18 @@ export default function App() {
   const solveRules = useMemo(() => (dataset ? makeSolver(dataset, now) : null), [dataset, now]);
   const locations = useMemo(() => (dataset ? [...new Set(dataset.machines.map((m) => m.location))].sort() : []), [dataset]);
 
+  // Solve time per rule set, measured here in the browser (the first solve is the real one; later ones are cache hits).
+  const solveTimes = useRef({ solver: null, byKey: {} });
   const enriched = useMemo(() => {
     if (!solveRules) return [];
+    if (solveTimes.current.solver !== solveRules) solveTimes.current = { solver: solveRules, byKey: {} };
     return nodes.map((n) => {
-      const res = solveRules(effectiveRules(nodes, n.id));
-      return { ...n, depth: depthOf(nodes, n.id), ruleLabels: n.rules.map((r) => describeRule(r, dataset)), metrics: res.metrics, flags: res.flags };
+      const rules = effectiveRules(nodes, n.id);
+      const key = JSON.stringify(rules);
+      const t0 = performance.now();
+      const res = solveRules(rules);
+      if (solveTimes.current.byKey[key] === undefined) solveTimes.current.byKey[key] = performance.now() - t0;
+      return { ...n, depth: depthOf(nodes, n.id), ruleLabels: n.rules.map((r) => describeRule(r, dataset)), metrics: res.metrics, flags: res.flags, stats: res.stats, solveMs: solveTimes.current.byKey[key] };
     });
   }, [nodes, solveRules, dataset]);
 
