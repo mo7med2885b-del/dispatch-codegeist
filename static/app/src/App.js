@@ -199,7 +199,7 @@ export default function App() {
   const openStress = () => { setTab('tree'); window.scrollTo(0, 0); };
 
   const tryPersonWhatIf = (personRules) => {
-    if (!personRules.length) { notify('info', 'Set an option (out, partial day, buildings or job limit) to try it as a what-if.'); return; }
+    if (!personRules.length) { notify('info', 'Set an option (out, partial day, sites or job limit) to try it as a what-if.'); return; }
     setPanelTech(null);
     createBranch({ parentId: selected.id, rules: personRules });
   };
@@ -220,9 +220,9 @@ export default function App() {
       const res = await call('executeScenario', { scenarioId: selected.id });
       await load();
       setSelectedId('root');
-      const ok = res.results.filter((r) => r.ok).length;
-      const failed = res.results.length - ok;
-      notify(failed ? 'warning' : 'success', `Applied "${res.scenario}" in Jira: ${ok} work orders updated${failed ? `, ${failed} failed` : ''}. Late jobs ${res.metrics.before.late} → ${res.metrics.after.late}.`, 8000);
+      const failed = res.failed != null ? res.failed : res.results.filter((r) => !r.ok).length;
+      if (res.nothingToChange) notify('info', 'Nothing to change: the work orders already match this plan.');
+      else notify(failed ? 'warning' : 'success', `Applied "${res.scenario}" in Jira: ${resultText(res)}${failed ? `, ${failed} failed` : ''}. Late jobs ${res.metrics.before.late} → ${res.metrics.after.late}.`, 10000);
     } catch (e) { notify('error', e.message, 0); } finally { setBusy(false); }
   };
 
@@ -232,7 +232,10 @@ export default function App() {
       const res = await call('undoLastExecution');
       await load();
       setSelectedId('root');
-      notify(res.failed ? 'warning' : 'success', `Undid "${res.scenario}": ${res.restored} work orders returned to their previous owners${res.failed ? `, ${res.failed} failed` : ''}.`, 8000);
+      const back = res.reassignedBack != null
+        ? `${res.reassignedBack} ticket${res.reassignedBack === 1 ? '' : 's'} returned to their previous owners, ${res.planWithdrawn || 0} plan${res.planWithdrawn === 1 ? '' : 's'} withdrawn (comment only)`
+        : `${res.restored} work orders returned to their previous owners`;
+      notify(res.failed ? 'warning' : 'success', `Undid "${res.scenario}": ${back}${res.failed ? `, ${res.failed} failed` : ''}.`, 8000);
     } catch (e) { notify('error', e.message, 0); } finally { setBusy(false); setConfirmUndo(false); }
   };
 
@@ -269,12 +272,12 @@ export default function App() {
           <span>
             {server.lastExecution.undoneAt ? 'Undone: ' : 'Last applied: '}
             <strong>{server.lastExecution.scenario}</strong>, {fmtDay(server.lastExecution.undoneAt || server.lastExecution.at)}.
-            {!server.lastExecution.undoneAt && ` Late jobs ${server.lastExecution.lateBefore} → ${server.lastExecution.lateAfter}, ${server.lastExecution.changed} work orders updated.`}
+            {!server.lastExecution.undoneAt && ` Late jobs ${server.lastExecution.lateBefore} → ${server.lastExecution.lateAfter}, ${resultText(server.lastExecution)}.`}
           </span>
           <div className="spacer" />
           {server.lastExecution.undoable && (confirmUndo ? (
             <>
-              <strong>Return {server.lastExecution.changes.length} work orders to their previous owners?</strong>
+              <strong>Undo {server.lastExecution.changes.length} change{server.lastExecution.changes.length === 1 ? '' : 's'}?</strong>
               <button className="btn primary" onClick={undo} disabled={busy}>{busy && <span className="spinner" />}Yes, undo</button>
               <button className="btn subtle" onClick={() => setConfirmUndo(false)} disabled={busy}>Cancel</button>
             </>
@@ -299,7 +302,7 @@ export default function App() {
       {tab === 'plan' && plan && (
         <>
           <EmergencyBar dataset={dataset} todayRules={root.rules} onTry={applyToday} onClear={() => applyToday([])} />
-          <Hero plan={plan} solveMs={selected.solveMs} onStress={openStress} outNames={dataset.technicians.filter((t) => outIds.includes(t.id)).map((t) => t.name)} action={<ExecuteBar plan={plan} onExecute={execute} busy={busy} />} />
+          <Hero plan={plan} solveMs={selected.solveMs} onStress={openStress} outNames={dataset.technicians.filter((t) => outIds.includes(t.id)).map((t) => t.name)} action={<ExecuteBar plan={plan} technicians={dataset.technicians} onExecute={execute} onSetup={() => { setTab('setup'); window.scrollTo(0, 0); }} busy={busy} />} />
           <div className="section-head">
             <h3>Team today</h3>
             <span className="muted">Click a person to set when they're in, where they can go, and a job limit. The plan updates instantly.</span>
@@ -377,6 +380,13 @@ export default function App() {
       <Toast toast={toast} onClose={() => setToast(null)} />
     </div>
   );
+}
+
+/** Short result text from an execute result or the saved last-execution record. */
+function resultText(x) {
+  const reassigned = x.reassigned != null ? x.reassigned : x.changed;
+  const commented = x.commentedOnly || 0;
+  return `${reassigned} ticket${reassigned === 1 ? '' : 's'} reassigned, ${commented} commented only`;
 }
 
 function Header({ right }) {

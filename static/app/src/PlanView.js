@@ -118,11 +118,26 @@ export function Flags({ flags }) {
   );
 }
 
+/**
+ * What Execute will do in Jira. A technician linked to a Jira user gets the ticket assigned;
+ * a technician without one only gets a comment on the ticket (the assignee field is not changed).
+ */
+export function executeSummary(plan, technicians) {
+  const todo = plan.jobs.filter((j) => j.moved || j.synthetic);
+  const byId = Object.fromEntries(technicians.map((t) => [t.id, t]));
+  const isLinked = (job) => !!(byId[job.toTechId] && byId[job.toTechId].accountId);
+  const commentJobs = todo.filter((j) => !isLinked(j));
+  const unlinked = [...new Set(commentJobs.map((j) => j.toTechId).filter((id) => byId[id]))].map((id) => byId[id].name);
+  return { total: todo.length, reassigned: todo.length - commentJobs.length, commentedOnly: commentJobs.length, unlinked };
+}
+
 /** Execute with an explicit confirmation step: the manager approves, Dispatch applies. */
-export function ExecuteBar({ plan, onExecute, busy }) {
+export function ExecuteBar({ plan, technicians, onExecute, onSetup, busy }) {
   const [confirming, setConfirming] = useState(false);
-  const changes = plan.moves.length;
+  const sum = executeSummary(plan, technicians);
+  const changes = sum.total;
   if (!changes) return <div className="execute-inline"><span className="muted">Nothing to apply: the current assignments already fit every rule.</span></div>;
+  const names = sum.unlinked.length > 3 ? `${sum.unlinked.slice(0, 3).join(', ')} and ${sum.unlinked.length - 3} more` : sum.unlinked.join(', ');
   return (
     <div className={`execute-inline ${confirming ? 'confirm' : ''}`}>
       {!confirming ? (
@@ -132,11 +147,24 @@ export function ExecuteBar({ plan, onExecute, busy }) {
         </>
       ) : (
         <>
-          <strong>Apply {changes} change{changes === 1 ? '' : 's'} in Jira now?</strong>
-          <button className="btn primary" onClick={() => { setConfirming(false); onExecute(); }} disabled={busy}>
-            {busy && <span className="spinner" />}Yes, apply
-          </button>
-          <button className="btn subtle" onClick={() => setConfirming(false)} disabled={busy}>Cancel</button>
+          <div className="confirm-text">
+            <strong>Apply {changes} change{changes === 1 ? '' : 's'} in Jira now?</strong>
+            <ul>
+              <li><strong>{sum.reassigned}</strong> ticket{sum.reassigned === 1 ? '' : 's'} will be reassigned in Jira.</li>
+              {sum.commentedOnly > 0 && (
+                <li>
+                  <strong>{sum.commentedOnly}</strong> ticket{sum.commentedOnly === 1 ? '' : 's'} go{sum.commentedOnly === 1 ? 'es' : ''} to {sum.unlinked.length} technician{sum.unlinked.length === 1 ? '' : 's'} with no linked Jira user ({names}): only a comment is added, the assignee stays the same.{' '}
+                  {onSetup && <button className="link" onClick={() => { setConfirming(false); onSetup(); }}>Link them in Setup</button>}
+                </li>
+              )}
+            </ul>
+          </div>
+          <div className="confirm-actions">
+            <button className="btn primary" onClick={() => { setConfirming(false); onExecute(); }} disabled={busy}>
+              {busy && <span className="spinner" />}Yes, apply
+            </button>
+            <button className="btn subtle" onClick={() => setConfirming(false)} disabled={busy}>Cancel</button>
+          </div>
         </>
       )}
     </div>
