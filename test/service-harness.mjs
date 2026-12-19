@@ -2,7 +2,7 @@
 // Importing this file redirects @forge/api and @forge/kvs to in-memory stubs.
 import { register } from 'node:module';
 
-globalThis.__dispatchMock = { kv: new Map(), calls: [], assignee: {}, created: 0, failOn: null, kvFail: false, kvFailSet: null };
+globalThis.__dispatchMock = { kv: new Map(), calls: [], assignee: {}, created: 0, failOn: null, kvFail: false, kvFailSet: null, issues: {}, users: [], searchPageSize: 100, searches: [] };
 register('./service-loader.mjs', import.meta.url);
 
 // The fake Teamwork Graph answers 403 on purpose; keep that expected log line out of the output.
@@ -22,6 +22,10 @@ export function resetMock() {
   mock.kv.clear();
   mock.calls.length = 0;
   mock.assignee = {};
+  mock.issues = {};
+  mock.users = [];
+  mock.searchPageSize = 100;
+  mock.searches = [];
   mock.created = 0;
   mock.failOn = null;
   mock.kvFail = false;
@@ -43,7 +47,7 @@ export const writes = (what) => mock.calls.filter((c) => c.method !== 'GET' && c
 let failures = 0;
 /** Tiny test runner: prints one line per case and sets the exit code. */
 export async function test(name, fn) {
-  try { await fn(); console.log(`ok   ${name}`); } catch (e) { failures++; console.log(`FAIL ${name}\n     ${e && e.stack ? e.stack.split('\n').slice(0, 3).join('\n     ') : e}`); }
+  try { await fn(); console.log(`ok   ${name}`); } catch (e) { failures++; console.log(`FAIL ${name}\n     ${e && e.stack ? e.stack.split('\n').filter((l) => !l.includes('service-harness')).slice(0, 5).join('\n     ') : e}`); }
 }
 export function finish(label) {
   if (failures) { console.log(`${failures} failed: ${label}`); process.exit(1); }

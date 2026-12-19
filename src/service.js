@@ -98,13 +98,19 @@ async function syncFromJira(projectKey, ds) {
   for (const w of ds.workOrders) {
     const s = state[w.id];
     if (!s) continue;
+    // A plan that was recorded for a technician with no Jira user ("comment only") stays in
+    // force while Jira still shows the same assignee as at that time. If someone changed the
+    // assignee in Jira since, Jira is the truth again and the recorded plan is dropped.
+    const keepPlan = w.plannedOnly && (s.assigneeAccountId || null) === (w.plannedOnly.jiraAccountId || null);
+    if (w.plannedOnly && !keepPlan) { delete w.plannedOnly; changed = true; }
     const techId = s.assigneeAccountId ? techByAccount[s.assigneeAccountId] || null : null;
-    if (s.assigneeAccountId && techId !== w.assigneeTechId) { w.assigneeTechId = techId; changed = true; }
+    if (!keepPlan && s.assigneeAccountId && techId !== w.assigneeTechId) { w.assigneeTechId = techId; changed = true; }
     if (s.statusCategory === 'done' && w.status !== 'done') {
       w.status = 'done';
       changed = true;
       const machine = ds.machines.find((m) => m.id === w.machineId);
-      if (w.assigneeTechId && machine && s.resolved) {
+      // A job only planned for someone (not assigned in Jira) is not credited to them in the repair history.
+      if (w.assigneeTechId && machine && s.resolved && !keepPlan) {
         const startedAt = w.assignedAt ? Date.parse(w.assignedAt) : Date.parse(s.created);
         const fixHours = Math.max(0.25, Math.min(24, (Date.parse(s.resolved) - startedAt) / 3600000));
         ds.history.push({
@@ -185,7 +191,11 @@ async function refreshSla(projectKey, ds, force) {
  */
 export async function getState(projectKey, opts = {}) {
   const raw = await store.getDataset(projectKey);
-  if (!raw) return { projectKey, ready: false };
+  if (!raw) {
+    // A demo load that was interrupted: tell the UI how far it got so it can continue.
+    const p = await store.getSeedProgress(projectKey);
+    return p ? { projectKey, ready: false, seeding: { created: Object.keys(p.keys).length, total: p.total } } : { projectKey, ready: false };
+  }
   const synced = await syncFromJira(projectKey, raw);
   const withSla = await refreshSla(projectKey, synced, !!opts.refresh);
   const ds = await refreshTeamContext(projectKey, withSla, !!opts.refresh);
@@ -226,34 +236,108 @@ export async function runScenario(projectKey, scenarioRef, opts = {}) {
   return { scenario: { id: node.id, label: node.label, rules: rules.map((r) => describeRule(r, ds, opts.timeZone)) }, ...result };
 }
 
-/** Load the demo maintenance data into this service space (creates real tickets). */
-export async function seedDemo(projectKey) {
+// Forge resolver functions stop after 25 seconds (the `timeoutSeconds` manifest key does not
+// apply to them). Creating about 120 tickets is done in steps: each call works for about
+// SEED_BUDGET_MS, saves what it created, and the caller calls again until `done` is true.
+const SEED_BUDGET_MS = 14000; // stop starting new batches after this long (the limit is 25 s)
+const SEED_BATCH = 12; // tickets created at the same time
+const SEED_LOCK_MS = 40000; // a call that died leaves its lock; it expires after this long
+const MAX_LINKED_USERS = 36; // one Jira user per technician at most
+
+/**
+ * Load the demo maintenance data into this service space (creates real tickets).
+ *
+ * It can take several calls. Each call returns { done, created, total }. While `done` is
+ * false, call it again: progress is saved (which ticket belongs to which work order), so a
+ * second call continues where the first stopped and never creates a ticket twice.
+ * A call made while another one is still working returns { done: false, busy: true }.
+ */
+export async function seedDemo(projectKey, opts = {}) {
+  const started = Date.now();
+  const budgetMs = opts.budgetMs == null ? SEED_BUDGET_MS : opts.budgetMs;
   if (await store.getDataset(projectKey)) throw new Error('Demo data is already loaded in this space.');
-  const users = await jira.getAssignableUsers(projectKey);
-  const now = Date.now();
-  const ds = buildDemoDataset(users.slice(0, 6), now);
-  const issueTypeId = await jira.getWorkOrderIssueTypeId(projectKey);
-  const techById = Object.fromEntries(ds.technicians.map((t) => [t.id, t]));
 
-  await inBatches(ds.workOrders, 10, async (w) => {
-    const m = ds.machines.find((x) => x.id === w.machineId);
-    const key = await jira.createIssue({
-      projectKey, issueTypeId, summary: w.title,
-      description: [`Machine: ${m.name} (${m.type}, ${m.criticality}) in ${m.location}.`, `Estimated repair: ${w.estHours}h. SLA due: ${new Date(w.dueAt).toISOString()}.`, 'Created by Dispatch demo data.'],
-    });
-    w.id = key;
-    w.assignedAt = new Date(now).toISOString();
-    const tech = techById[w.assigneeTechId];
-    if (tech && tech.accountId) { try { await jira.assignIssue(key, tech.accountId); } catch (e) { /* keep going */ } }
-  });
+  let progress = await store.getSeedProgress(projectKey);
+  const resuming = !!progress;
+  if (progress && progress.lockUntil > started) {
+    return { done: false, busy: true, created: Object.keys(progress.keys).length, total: progress.total };
+  }
+  if (!progress) {
+    const users = (await jira.getAssignableUsers(projectKey)).slice(0, MAX_LINKED_USERS);
+    const now = started;
+    const total = buildDemoDataset(users, now).workOrders.length;
+    progress = {
+      now, total, keys: {}, lockUntil: 0,
+      users: users.map((u) => ({ accountId: u.accountId, displayName: u.displayName })),
+      issueTypeId: await jira.getWorkOrderIssueTypeId(projectKey),
+      // Tickets from an earlier demo (kept after a reset) must never be adopted as new ones.
+      preexisting: (await jira.findDispatchIssues(projectKey)).map((i) => i.key),
+    };
+  }
+  progress.lockUntil = started + SEED_LOCK_MS;
+  await store.saveSeedProgress(projectKey, progress);
 
-  await store.saveDataset(projectKey, ds);
-  await store.saveScenarios(projectKey, newTree());
-  await store.setActiveProject(projectKey);
-  return { created: ds.workOrders.length, technicians: ds.technicians.length, mappedToUsers: ds.technicians.filter((t) => t.accountId).length };
+  try {
+    // The same people and start time give exactly the same work orders every call.
+    const ds = buildDemoDataset(progress.users, progress.now);
+    const techById = Object.fromEntries(ds.technicians.map((t) => [t.id, t]));
+
+    // A call that died in the middle of a batch may have created tickets it never saved.
+    // Find them by their summary so they are used, not created again.
+    if (resuming) {
+      const before = new Set(progress.preexisting);
+      const used = new Set(Object.values(progress.keys));
+      const orphans = (await jira.findDispatchIssues(projectKey)).filter((i) => !before.has(i.key) && !used.has(i.key));
+      for (const w of ds.workOrders) {
+        if (progress.keys[w.id]) continue;
+        const at = orphans.findIndex((o) => o.summary === w.title);
+        if (at >= 0) progress.keys[w.id] = orphans.splice(at, 1)[0].key;
+      }
+    }
+
+    const pending = ds.workOrders.filter((w) => !progress.keys[w.id]);
+    let firstError = null;
+    // The first batch always runs, so every call makes progress even when the time is nearly used up.
+    for (let i = 0; i < pending.length && !firstError && (i === 0 || Date.now() - started < budgetMs); i += SEED_BATCH) {
+      const settled = await Promise.allSettled(pending.slice(i, i + SEED_BATCH).map(async (w) => {
+        const m = ds.machines.find((x) => x.id === w.machineId);
+        const tech = techById[w.assigneeTechId];
+        progress.keys[w.id] = await jira.createIssue({
+          projectKey, issueTypeId: progress.issueTypeId, summary: w.title,
+          description: [`Machine: ${m.name} (${m.type}, ${m.criticality}) in ${m.location}.`, `Estimated repair: ${w.estHours}h. SLA due: ${new Date(w.dueAt).toISOString()}.`, 'Created by Dispatch demo data.'],
+          assigneeAccountId: tech && tech.accountId ? tech.accountId : null,
+        });
+      }));
+      const failed = settled.find((r) => r.status === 'rejected');
+      if (failed) firstError = failed.reason;
+      await store.saveSeedProgress(projectKey, progress); // what was created is never lost
+    }
+    if (firstError) throw firstError;
+
+    const created = Object.keys(progress.keys).length;
+    if (created < progress.total) {
+      return { done: false, created, total: progress.total };
+    }
+
+    // Everything exists: switch the work orders to their real Jira keys and save the dataset.
+    for (const w of ds.workOrders) {
+      w.id = progress.keys[w.id];
+      w.assignedAt = new Date(progress.now).toISOString();
+    }
+    await store.saveDataset(projectKey, ds);
+    await store.saveScenarios(projectKey, newTree());
+    await store.setActiveProject(projectKey);
+    await store.clearSeedProgress(projectKey);
+    progress = null;
+    return { done: true, created, total: created, technicians: ds.technicians.length, mappedToUsers: ds.technicians.filter((t) => t.accountId).length };
+  } finally {
+    // Let the next call continue straight away (unless it finished and the progress is gone).
+    if (progress) {
+      progress.lockUntil = 0;
+      await store.saveSeedProgress(projectKey, progress).catch(() => {});
+    }
+  }
 }
-
-const MACHINE_TYPES = ['pump', 'compressor', 'conveyor', 'hvac', 'electrical', 'forklift'];
 const CRITICALITY = ['critical', 'high', 'normal'];
 
 /**
@@ -263,13 +347,16 @@ const CRITICALITY = ['critical', 'high', 'normal'];
 export async function updateSetup(projectKey, { technicians, machines, settings }) {
   const ds = await requireDataset(projectKey);
   const buildings = [...new Set(ds.machines.map((m) => m.location))];
+  // Certifications are machine types, so the valid ones come from the machines in this dataset.
+  const machineTypes = [...new Set(ds.machines.map((m) => m.type))];
+  let assignable = null; // the site's people are read once, however many technicians change
   if (technicians) {
     for (const patch of technicians) {
       const t = ds.technicians.find((x) => x.id === patch.id);
       if (!t) throw new Error(`Unknown technician ${patch.id}`);
       if (patch.certs) {
         if (!patch.certs.length) throw new Error(`${t.name} needs at least one certification`);
-        if (patch.certs.some((c) => !MACHINE_TYPES.includes(c))) throw new Error('Unknown machine type');
+        if (patch.certs.some((c) => !machineTypes.includes(c))) throw new Error('Unknown machine type');
         t.certs = patch.certs;
       }
       if (patch.location) { if (!buildings.includes(patch.location)) throw new Error('Unknown building'); t.location = patch.location; }
@@ -280,13 +367,20 @@ export async function updateSetup(projectKey, { technicians, machines, settings 
       }
       if (patch.accountId !== undefined) {
         if (patch.accountId) {
-          const users = await jira.getAssignableUsers(projectKey);
-          const u = users.find((x) => x.accountId === patch.accountId);
+          if (!assignable) assignable = await jira.getAssignableUsers(projectKey);
+          const u = assignable.find((x) => x.accountId === patch.accountId);
           if (!u) throw new Error('That person cannot be assigned work in this space');
           t.accountId = u.accountId;
           t.name = u.displayName;
         } else t.accountId = null;
       }
+    }
+    // One Jira user can be linked to one technician only (checked after all changes, so swaps work).
+    const owner = {};
+    for (const t of ds.technicians) {
+      if (!t.accountId) continue;
+      if (owner[t.accountId]) throw new Error(`${t.name} and ${owner[t.accountId]} are linked to the same Jira user. Link each technician to a different person.`);
+      owner[t.accountId] = t.name;
     }
   }
   if (machines) {
@@ -401,7 +495,7 @@ export async function executeScenario(projectKey, scenarioRef, actorAccountId) {
       fresh.lastExecution = tree.lastExecution;
       await store.saveScenarios(projectKey, fresh);
     }
-    return { scenario: node.label, metrics: plan.metrics, results: [], nothingToChange: true, changed: 0, failed: 0 };
+    return { scenario: node.label, metrics: plan.metrics, results: [], nothingToChange: true, changed: 0, reassigned: 0, commentedOnly: 0, failed: 0 };
   }
 
   const techById = Object.fromEntries(ds.technicians.map((t) => [t.id, t]));
@@ -418,6 +512,7 @@ export async function executeScenario(projectKey, scenarioRef, actorAccountId) {
       at: startedAt, scenario: node.label, by: actorAccountId || null,
       lateBefore: plan.metrics.before.late, lateAfter: plan.metrics.after.late,
       changed: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length,
+      reassigned: results.filter((r) => r.ok && r.assigned).length, commentedOnly: results.filter((r) => r.ok && !r.assigned).length,
       undoable: changes.length > 0,
       inProgress,
       previousTodayRules: tree.lastExecution && tree.lastExecution.inProgress ? tree.lastExecution.previousTodayRules : tree.nodes[0].rules,
@@ -430,12 +525,16 @@ export async function executeScenario(projectKey, scenarioRef, actorAccountId) {
   record(true);
   await store.saveScenarios(projectKey, fresh);
 
-  for (let i = 0; i < todo.length; i += 6) {
-    await Promise.all(todo.slice(i, i + 6).map(async (j) => {
+  // Technicians linked to a Jira user are really assigned in Jira. For the others (no linked
+  // user) the ticket keeps its Jira assignee, gets a comment naming the planned technician and
+  // the reason, and the plan is kept in Dispatch ("comment only").
+  for (let i = 0; i < todo.length; i += 8) {
+    await Promise.all(todo.slice(i, i + 8).map(async (j) => {
       const to = techById[j.toTechId];
+      const linked = !!(to && to.accountId);
       let key = j.id;
       let created = false;
-      let assigned = false;
+      const commentLines = () => [`${header}: ${linked ? 'assigned to' : 'planned for'} ${to ? to.name : 'nobody (no eligible technician)'}${linked || !to ? '' : ' (not linked to a Jira user, so the assignee field is unchanged)'}.`, `Why: ${softReason(j.reason)}.`];
       try {
         if (j.synthetic) {
           key = await jira.createIssue({ projectKey, issueTypeId, summary: j.title, description: [`Machine: ${j.machineName} in ${j.location}.`, 'Created by Dispatch from a what-if scenario.'] });
@@ -443,25 +542,35 @@ export async function executeScenario(projectKey, scenarioRef, actorAccountId) {
           const m = ds.machines.find((x) => x.id === j.machineId);
           ds.workOrders.push({ id: key, title: j.title, machineId: j.machineId, criticality: 'critical', estHours: m.type === 'electrical' ? 2 : 3, dueAt: Date.parse(j.dueAt), status: 'open', assigneeTechId: null });
         }
-        if (to && to.accountId) { await jira.assignIssue(key, to.accountId); assigned = true; }
-        // Remember the previous owner so the change can be undone.
-        const from = techById[j.fromTechId];
-        const change = { key, created, fromTechId: j.fromTechId || null, fromAccountId: from ? from.accountId || null : null };
         const wo = ds.workOrders.find((w) => w.id === key);
-        if (wo) { wo.assigneeTechId = j.toTechId; wo.assignedAt = new Date().toISOString(); }
-        if (assigned || created) changes.push(change);
-        results.push({ key, to: to ? to.name : null, ok: true, created });
-        // The reassignment is done; a failed comment must not hide that.
-        try {
-          await jira.addComment(key, [`${header}: assigned to ${to ? to.name : 'nobody (no eligible technician)'}.`, `Why: ${softReason(j.reason)}.`]);
-        } catch (e) { results[results.length - 1].commentFailed = e.message; }
+        const from = techById[j.fromTechId];
+        // Who Jira shows as assignee right now: a plan recorded earlier did not change it.
+        const jiraNow = wo && wo.plannedOnly ? wo.plannedOnly.jiraAccountId || null : from ? from.accountId || null : null;
+        const commentOnly = !linked && !created;
+        const change = { key, created, commentOnly, fromTechId: j.fromTechId || null, fromAccountId: created ? null : jiraNow, prevPlannedOnly: wo && wo.plannedOnly ? { ...wo.plannedOnly } : null };
+        if (commentOnly) {
+          // Nothing else is written in Jira, so a failed comment means this ticket did not change at all.
+          await jira.addComment(key, commentLines());
+        } else if (linked) {
+          await jira.assignIssue(key, to.accountId);
+        }
+        if (wo) {
+          wo.assigneeTechId = j.toTechId;
+          wo.assignedAt = new Date().toISOString();
+          if (commentOnly) wo.plannedOnly = { jiraAccountId: jiraNow }; else delete wo.plannedOnly;
+        }
+        changes.push(change);
+        results.push({ key, to: to ? to.name : null, ok: true, created, assigned: linked, commentOnly });
+        if (!commentOnly) {
+          // The reassignment is done; a failed comment must not hide that.
+          try { await jira.addComment(key, commentLines()); } catch (e) { results[results.length - 1].commentFailed = e.message; }
+        }
       } catch (e) {
-        // A ticket we created but could not assign still exists: keep it undoable.
-        if (created) changes.push({ key, created: true, fromTechId: null, fromAccountId: null });
-        results.push({ key, ok: false, error: e.message, created });
+        // A ticket we created but could not finish still exists: keep it undoable.
+        if (created) changes.push({ key, created: true, commentOnly: false, fromTechId: null, fromAccountId: null, prevPlannedOnly: null });
+        results.push({ key, ok: false, error: e.message, created, assigned: false });
       }
-    }));
-    record(true);
+    }));    record(true);
     await store.saveScenarios(projectKey, fresh).catch(() => {});
     await store.saveDataset(projectKey, ds).catch(() => {});
   }
@@ -477,7 +586,8 @@ export async function executeScenario(projectKey, scenarioRef, actorAccountId) {
   await store.saveScenarios(projectKey, fresh);
   let warning = null;
   try { await store.saveDataset(projectKey, ds); } catch (e) { warning = 'Jira was updated, but Dispatch could not save its own copy of the data. Reload the Dispatch page.'; }
-  return { scenario: node.label, metrics: plan.metrics, results, changed: fresh.lastExecution.changed, failed: fresh.lastExecution.failed, ...(warning ? { warning } : {}) };
+  const le = fresh.lastExecution;
+  return { scenario: node.label, metrics: plan.metrics, results, changed: le.changed, reassigned: le.reassigned, commentedOnly: le.commentedOnly, failed: le.failed, ...(warning ? { warning } : {}) };
 }
 
 /**
@@ -493,15 +603,21 @@ export async function undoLastExecution(projectKey) {
   if (!last || !last.undoable || !last.changes || !last.changes.length) throw new Error('Nothing to undo: no plan has been applied yet, or the last one was already undone.');
   const techById = Object.fromEntries(ds.technicians.map((t) => [t.id, t]));
   const results = [];
-  await inBatches(last.changes, 6, async (c) => {
+  await inBatches(last.changes, 8, async (c) => {
     try {
-      const backTo = c.created ? null : c.fromAccountId;
-      await jira.assignIssue(c.key, backTo); // null = unassigned
-      const wo = ds.workOrders.find((w) => w.id === c.key);
-      if (wo) wo.assigneeTechId = c.created ? null : c.fromTechId;
-      results.push({ key: c.key, ok: true });
       const name = !c.created && c.fromTechId && techById[c.fromTechId] ? techById[c.fromTechId].name : 'unassigned';
-      try { await jira.addComment(c.key, [`Dispatch undo of "${last.scenario}": returned to ${name}.`]); } catch (e) { /* the reassignment is what matters */ }
+      // A "comment only" change never touched the Jira assignee, so there is nothing to give back there.
+      if (c.commentOnly) await jira.addComment(c.key, [`Dispatch undo of "${last.scenario}": the plan for this ticket is withdrawn, back to ${name}.`]);
+      else await jira.assignIssue(c.key, c.created ? null : c.fromAccountId); // null = unassigned
+      const wo = ds.workOrders.find((w) => w.id === c.key);
+      if (wo) {
+        wo.assigneeTechId = c.created ? null : c.fromTechId;
+        if (c.prevPlannedOnly) wo.plannedOnly = c.prevPlannedOnly; else delete wo.plannedOnly;
+      }
+      results.push({ key: c.key, ok: true, commentOnly: !!c.commentOnly });
+      if (!c.commentOnly) {
+        try { await jira.addComment(c.key, [`Dispatch undo of "${last.scenario}": returned to ${name}.`]); } catch (e) { /* the reassignment is what matters */ }
+      }
     } catch (e) {
       results.push({ key: c.key, ok: false, error: e.message });
     }
@@ -516,7 +632,8 @@ export async function undoLastExecution(projectKey) {
     tree.lastExecution = { ...last, undoable: false, inProgress: false, undoneAt: new Date().toISOString() };
   }
   await store.saveScenarios(projectKey, tree);
-  return { scenario: last.scenario, restored: results.filter((r) => r.ok).length, failed: failedKeys.size, results };
+  const okRows = results.filter((r) => r.ok);
+  return { scenario: last.scenario, restored: okRows.length, reassignedBack: okRows.filter((r) => !r.commentOnly).length, planWithdrawn: okRows.filter((r) => r.commentOnly).length, failed: failedKeys.size, results };
 }
 
 // ---------------------------------------------------------------- name lookups (for the agent)

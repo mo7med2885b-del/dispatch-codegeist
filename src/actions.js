@@ -289,9 +289,11 @@ export async function execute(payload = {}) {
       return { ok: true, summary: `Nothing to change: every work order in "${res.scenario}" is already with its planned technician.`, ...res };
     }
     const bad = res.results.filter((r) => !r.ok);
+    // Technicians without a linked Jira user cannot be set as assignee: their tickets get a comment only.
+    const split = res.commentedOnly ? ` (${res.reassigned} reassigned in Jira, ${res.commentedOnly} commented only because the planned technician has no linked Jira user)` : '';
     return {
       ok: true,
-      summary: `Applied "${res.scenario}": ${res.changed} work order(s) updated in Jira, late jobs ${res.metrics.before.late} -> ${res.metrics.after.late}.${bad.length ? ` ${bad.length} could not be updated (${bad[0].error}). Undo still restores everything that changed.` : ' Undo is available.'}`,
+      summary: `Applied "${res.scenario}": ${res.changed} work order(s) updated in Jira${split}, late jobs ${res.metrics.before.late} -> ${res.metrics.after.late}.${bad.length ? ` ${bad.length} could not be updated (${bad[0].error}). Undo still restores everything that changed.` : ' Undo is available.'}`,
       partial: bad.length > 0,
       ...res,
     };
@@ -304,9 +306,10 @@ export async function undo(payload = {}) {
     const projectKey = await projectFor(payload || {});
     const res = await service.undoLastExecution(projectKey);
     const bad = res.results.filter((r) => !r.ok);
+    const split = res.planWithdrawn ? ` (${res.reassignedBack} reassigned back in Jira, ${res.planWithdrawn} comment-only plans withdrawn)` : '';
     return {
       ok: true,
-      summary: `Undid "${res.scenario}": ${res.restored} work order(s) returned to their previous owner.${bad.length ? ` ${bad.length} could not be restored (${bad[0].error}). Run undo again to retry them.` : ''}`,
+      summary: `Undid "${res.scenario}": ${res.restored} work order(s) returned to their previous owner${split}.${bad.length ? ` ${bad.length} could not be restored (${bad[0].error}). Run undo again to retry them.` : ''}`,
       partial: bad.length > 0,
       ...res,
     };

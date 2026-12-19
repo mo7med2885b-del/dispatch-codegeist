@@ -55,10 +55,15 @@ export async function getProject(projectKey) {
   return call('GET', route`/rest/api/3/project/${projectKey}`);
 }
 
-/** Real, active people who can be assigned issues in this project. */
+/** Real, active people who can be assigned issues in this project (reads up to 4 pages of 50). */
 export async function getAssignableUsers(projectKey) {
-  const users = await call('GET', route`/rest/api/3/user/assignable/search?project=${projectKey}&maxResults=50`);
-  return (users || [])
+  const all = [];
+  for (let startAt = 0; startAt < 200; startAt += 50) {
+    const page = (await call('GET', route`/rest/api/3/user/assignable/search?project=${projectKey}&maxResults=50&startAt=${startAt}`)) || [];
+    all.push(...page);
+    if (page.length < 50) break;
+  }
+  return all
     .filter((u) => u.accountType === 'atlassian' && u.active)
     .sort((a, b) => (a.displayName < b.displayName ? -1 : 1));
 }
@@ -73,17 +78,30 @@ export async function getWorkOrderIssueTypeId(projectKey) {
   return preferred.id;
 }
 
-export async function createIssue({ projectKey, issueTypeId, summary, description }) {
-  const created = await call('POST', route`/rest/api/3/issue`, {
-    fields: {
-      project: { key: projectKey },
-      issuetype: { id: issueTypeId },
-      summary,
-      description: adf(description),
-      labels: ['dispatch-work-order'],
-    },
-  });
-  return created.key;
+/** Label put on every ticket Dispatch creates (also used to find them again). */
+export const WORK_ORDER_LABEL = 'dispatch-work-order';
+
+/**
+ * Create a work order ticket. With `assigneeAccountId` the ticket is assigned in the same
+ * call (one request instead of two). If Jira refuses that assignee (400), the ticket is
+ * created unassigned instead of failing, and the caller can assign it afterwards.
+ */
+export async function createIssue({ projectKey, issueTypeId, summary, description, assigneeAccountId }) {
+  const fields = {
+    project: { key: projectKey },
+    issuetype: { id: issueTypeId },
+    summary,
+    description: adf(description),
+    labels: [WORK_ORDER_LABEL],
+  };
+  try {
+    const created = await call('POST', route`/rest/api/3/issue`, { fields: assigneeAccountId ? { ...fields, assignee: { accountId: assigneeAccountId } } : fields });
+    return created.key;
+  } catch (e) {
+    if (!assigneeAccountId || e.status !== 400) throw e;
+    const created = await call('POST', route`/rest/api/3/issue`, { fields });
+    return created.key;
+  }
 }
 
 /** Assign an issue; accountId null unassigns it. */
@@ -95,29 +113,50 @@ export async function addComment(issueKey, lines) {
   return call('POST', route`/rest/api/3/issue/${issueKey}/comment`, { body: adf(lines) });
 }
 
-/** Current assignee / status / dates of our work orders, straight from Jira. */
+/**
+ * Run a JQL search and read EVERY page. Jira returns at most 100 issues per page and gives
+ * a `nextPageToken` while more remain, so a single call can silently miss issues.
+ * `maxPages` is a safety stop (50 pages = 5000 issues) so a bad answer can never loop forever.
+ */
+export async function searchAll(jql, fields, { pageSize = 100, maxPages = 50 } = {}) {
+  const issues = [];
+  let nextPageToken;
+  for (let page = 0; page < maxPages; page++) {
+    const body = { jql, fields, maxResults: pageSize };
+    if (nextPageToken) body.nextPageToken = nextPageToken;
+    const res = await call('POST', route`/rest/api/3/search/jql`, body);
+    const got = (res && res.issues) || [];
+    issues.push(...got);
+    nextPageToken = res && res.nextPageToken;
+    if (!nextPageToken || res.isLast === true || !got.length) break;
+  }
+  return issues;
+}
+
+/** Tickets Dispatch created in a space (key and summary), for resuming an interrupted demo load. */
+export async function findDispatchIssues(projectKey) {
+  const jql = `project = "${String(projectKey).replace(/"/g, '')}" AND labels = "${WORK_ORDER_LABEL}" ORDER BY created ASC`;
+  const issues = await searchAll(jql, ['summary']);
+  return issues.map((i) => ({ key: i.key, summary: i.fields && i.fields.summary }));
+}
+
+/** Current assignee / status / dates of our work orders, straight from Jira (all pages). */
 export async function getIssuesState(keys) {
   if (!keys.length) return {};
+  const chunks = [];
+  for (let i = 0; i < keys.length; i += 100) chunks.push(keys.slice(i, i + 100));
+  const pages = await Promise.all(chunks.map((chunk) => searchAll(`key in (${chunk.join(',')})`, ['assignee', 'status', 'created', 'resolutiondate'])));
   const out = {};
-  for (let i = 0; i < keys.length; i += 50) {
-    const chunk = keys.slice(i, i + 50);
-    const res = await call('POST', route`/rest/api/3/search/jql`, {
-      jql: `key in (${chunk.join(',')})`,
-      fields: ['assignee', 'status', 'created', 'resolutiondate'],
-      maxResults: 100,
-    });
-    for (const issue of (res && res.issues) || []) {
-      out[issue.key] = {
-        assigneeAccountId: issue.fields.assignee ? issue.fields.assignee.accountId : null,
-        statusCategory: issue.fields.status && issue.fields.status.statusCategory ? issue.fields.status.statusCategory.key : 'new',
-        created: issue.fields.created,
-        resolved: issue.fields.resolutiondate,
-      };
-    }
+  for (const issue of pages.flat()) {
+    out[issue.key] = {
+      assigneeAccountId: issue.fields.assignee ? issue.fields.assignee.accountId : null,
+      statusCategory: issue.fields.status && issue.fields.status.statusCategory ? issue.fields.status.statusCategory.key : 'new',
+      created: issue.fields.created,
+      resolved: issue.fields.resolutiondate,
+    };
   }
   return out;
 }
-
 /** JSM SLA cycles for a request (null if not a JSM request or no access). */
 export async function getSla(issueKey) {
   try {
