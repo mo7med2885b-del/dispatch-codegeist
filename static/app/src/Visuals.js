@@ -17,7 +17,7 @@ export function Logo() {
 }
 
 /** One-sentence summary + the before -> after numbers. */
-export function Hero({ plan, outNames, action }) {
+export function Hero({ plan, outNames, action, solveMs, onStress }) {
   const { before, after } = plan.metrics;
   const moves = plan.moves.length;
   let headline;
@@ -46,6 +46,7 @@ export function Hero({ plan, outNames, action }) {
         <div className="hero-kicker">{context || 'Today'}</div>
         <div className="hero-headline">{headline}</div>
         <div className="muted">Every rule respected: availability, certifications, location limits and job caps.</div>
+        <ProofChip stats={plan.stats} solveMs={solveMs} onStress={onStress} />
         {action}
       </div>
       <div className="hero-stats">
@@ -164,6 +165,29 @@ export function Timeline({ plan, technicians, outIds, onOpen }) {
         )}
       </div>
       <div className="muted">Blocks are repair jobs in the order each person works them; ticks are SLA deadlines. Hover a block for the reason.</div>
+    </div>
+  );
+}
+
+const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+
+/** Small "engine proof" chip in the hero: real numbers from the solver result. Shows only what exists. */
+function ProofChip({ stats, solveMs, onStress }) {
+  const s = stats && typeof stats === 'object' ? stats : {};
+  const bits = [];
+  if (isNum(s.optionsChecked)) bits.push(<span key="o"><b>{s.optionsChecked.toLocaleString('en-US')}</b> options checked</span>);
+  if (isNum(s.people) && isNum(s.jobs)) bits.push(<span key="p"><b>{s.people}</b> people, <b>{s.jobs}</b> jobs</span>);
+  if (isNum(solveMs)) bits.push(<span key="t">solved in <b>{solveMs < 10 ? solveMs.toFixed(1) : Math.round(solveMs)} ms</b></span>);
+  if (!bits.length && !onStress) return null;
+  return (
+    <div className="proof-chip">
+      {bits.length > 0 && (
+        <span className="proof-chip-main" title="Real numbers from the solver, measured in this browser. Plain code: same input, same plan.">
+          <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2h10v3H3zM3 7h10v3H3zM3 12h10v2H3z" fill="currentColor" /></svg>
+          {bits.map((b, i) => <React.Fragment key={b.key}>{i > 0 && <i className="sep" aria-hidden="true">·</i>}{b}</React.Fragment>)}
+        </span>
+      )}
+      {onStress && <button type="button" className="link" onClick={onStress}>Stress test every failure →</button>}
     </div>
   );
 }

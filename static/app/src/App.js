@@ -5,6 +5,10 @@ import { TreeCanvas, AddWhatIf, CompareTable } from './ScenarioTree';
 import { Logo, Hero, TeamCards, Timeline } from './Visuals';
 import TechPanel from './TechPanel';
 import SetupView from './SetupView';
+import { StressPanel } from './StressView';
+import { SpofCard, ScaleBench } from './StressExtras';
+import { useStressRun } from './StressRun';
+import { EmergencyBar } from './Emergency';
 import { effectiveRules, depthOf, makeSolver, describeRule, personChips } from './model';
 
 /**
@@ -49,6 +53,8 @@ export default function App() {
     history: server.history, teamContext: server.teamContext,
   } : null), [server]);
   const solveRules = useMemo(() => (dataset ? makeSolver(dataset, now) : null), [dataset, now]);
+  const todayRules = useMemo(() => (nodes[0] ? nodes[0].rules : []), [nodes]);
+  const stress = useStressRun(dataset, now, todayRules);
   const locations = useMemo(() => (dataset ? [...new Set(dataset.machines.map((m) => m.location))].sort() : []), [dataset]);
 
   // Solve time per rule set, measured here in the browser (the first solve is the real one; later ones are cache hits).
@@ -130,6 +136,26 @@ export default function App() {
     setSelectedId(node.id);
     notify('success', `What-if "${node.label}" added.`);
   };
+
+  // ---- stress test hooks into the tree
+  const rootBranches = nodes.filter((n) => n.parentId === 'root');
+  const maxChildren = (server.limits && server.limits.maxChildren) || 3;
+  const stressApi = {
+    maxChildren,
+    rootFull: rootBranches.length >= maxChildren,
+    branchFor: (r) => rootBranches.find((n) => JSON.stringify(n.rules) === JSON.stringify(r.rules)) || null,
+    add: (r) => createBranch({ parentId: 'root', label: r.label, rules: r.rules, source: 'stress' }),
+    show: (id) => {
+      setSelectedId(id);
+      const el = document.querySelector('.tree-layout');
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    },
+    openCompare: () => {
+      const el = document.getElementById('compare-scenarios');
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    },
+  };
+  const openStress = () => { setTab('tree'); window.scrollTo(0, 0); };
 
   const tryPersonWhatIf = (personRules) => {
     if (!personRules.length) { notify('info', 'Set an option (out, partial day, buildings or job limit) to try it as a what-if.'); return; }
@@ -231,7 +257,8 @@ export default function App() {
 
       {tab === 'plan' && plan && (
         <>
-          <Hero plan={plan} outNames={dataset.technicians.filter((t) => outIds.includes(t.id)).map((t) => t.name)} action={<ExecuteBar plan={plan} onExecute={execute} busy={busy} />} />
+          <EmergencyBar dataset={dataset} todayRules={root.rules} onTry={applyToday} onClear={() => applyToday([])} />
+          <Hero plan={plan} solveMs={selected.solveMs} onStress={openStress} outNames={dataset.technicians.filter((t) => outIds.includes(t.id)).map((t) => t.name)} action={<ExecuteBar plan={plan} onExecute={execute} busy={busy} />} />
           <div className="section-head">
             <h3>Team today</h3>
             <span className="muted">Click a person to set when they're in, where they can go, and a job limit. The plan updates instantly.</span>
@@ -245,6 +272,11 @@ export default function App() {
 
       {tab === 'tree' && (
         <>
+          <StressPanel stress={stress} dataset={dataset} api={stressApi} />
+          <div className="sx-two">
+            <SpofCard dataset={dataset} run={stress.run} />
+            <ScaleBench dataset={dataset} now={now} todayRules={root.rules} />
+          </div>
           <div className="tree-layout">
             <TreeCanvas nodes={enriched} selectedId={selected.id} onSelect={setSelectedId} />
             <div>
@@ -275,7 +307,7 @@ export default function App() {
               </div>
             </div>
           </div>
-          <CompareTable nodes={enriched} selectedId={selected.id} onSelect={(id) => { setSelectedId(id); }} />
+          <div id="compare-scenarios"><CompareTable nodes={enriched} selectedId={selected.id} onSelect={(id) => { setSelectedId(id); }} /></div>
         </>
       )}
 
