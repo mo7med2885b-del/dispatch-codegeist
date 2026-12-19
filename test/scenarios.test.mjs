@@ -1,6 +1,6 @@
 // Edge-case scenarios for the deterministic engine (run: node test/scenarios.test.mjs)
 import assert from 'node:assert';
-import { buildDemoDataset } from '../src/data/seed.js';
+import { buildDemoDataset } from './fixtures/seed-factory.js';
 import { solve } from '../src/engine/solver.js';
 import { applyRules } from '../src/engine/rules.js';
 import { buildHistoryScores, experienceFor } from '../src/engine/history.js';

@@ -1,7 +1,7 @@
 // Builds big test datasets by copying the demo site k times (used by the speed tests and the benchmark).
 // Each copy has 6 people and 20 jobs. Ids and buildings are renamed per copy, so the copies
 // are separate "sites"; anyone certified for a machine type may still take any job of that type.
-import { buildDemoDataset } from '../src/data/seed.js';
+import { buildDemoDataset } from './fixtures/seed-factory.js';
 
 export const BIG_NOW = Date.parse('2026-12-21T06:00:00Z');
 

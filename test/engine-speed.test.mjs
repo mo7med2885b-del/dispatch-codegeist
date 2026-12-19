@@ -2,7 +2,7 @@
 // stay deterministic, keep every hard rule, and handle a 36-person site quickly.
 // Run: node test/engine-speed.test.mjs
 import assert from 'node:assert';
-import { buildDemoDataset } from '../src/data/seed.js';
+import { buildDemoDataset } from './fixtures/seed-factory.js';
 import { solve, REPAIR_FROM_JOBS } from '../src/engine/solver.js';
 import { makeBigSite, BIG_NOW, someoneOutRules } from './big-site.mjs';
 import { NOW, makeDataset, assertHardRules, rng, test, done } from './helpers.mjs';

@@ -12,7 +12,7 @@ console.error = (...a) => { if (!String(a[0]).startsWith('TWG')) realError(...a)
 export const mock = globalThis.__dispatchMock;
 export const actions = await import('../src/actions.js');
 export const service = await import('../src/service.js');
-export const { buildDemoDataset } = await import('../src/data/seed.js');
+export const { buildDemoDataset } = await import('./fixtures/seed-factory.js');
 
 const NAMES = ['Sara', 'Omar', 'Ali', 'Mona', 'Karim', 'Lina'];
 export const KEY = 'FAC';

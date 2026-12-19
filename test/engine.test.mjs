@@ -1,5 +1,5 @@
 // Local check of the deterministic engine (run: node test/engine.test.mjs)
-import { buildDemoDataset } from '../src/data/seed.js';
+import { buildDemoDataset } from './fixtures/seed-factory.js';
 import { solve } from '../src/engine/solver.js';
 import assert from 'node:assert';
 const now = Date.parse('2026-11-23T06:00:00Z');

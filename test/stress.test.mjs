@@ -1,6 +1,6 @@
 // Tests for the stress runner (run: node test/stress.test.mjs)
 import assert from 'node:assert';
-import { buildDemoDataset } from '../src/data/seed.js';
+import { buildDemoDataset } from './fixtures/seed-factory.js';
 import { listStressScenarios, runStressScenario, coverageGaps, summarizeStress, runStress } from '../src/engine/stress.js';
 import { makeBigSite, BIG_NOW } from './big-site.mjs';
 import { HOUR, NOW, test, done } from './helpers.mjs';
