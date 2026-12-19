@@ -15,8 +15,8 @@ modules:
       prompt: resource:agent-prompts;agent.txt
       conversationStarters:
         - What does today's dispatch look like?
-        - What if Omar is out and Compressor #2 fails?
-        - Sara arrives at 11:00 and Ali leaves at 2pm. Re-plan the day.
+        - What if Ali, Rami and Dalia are out and Chiller 1 fails?
+        - Dina arrives at 11:00 and Ali leaves at 2pm. Re-plan the day.
         - Why did this work order go to that technician?
       actions:
         - dispatch-overview
@@ -41,7 +41,7 @@ modules:
       name: Dispatch overview
       function: overview
       actionVerb: GET
-      description: Lists technicians (with certifications), machines, saved what-if scenarios and today's late-job numbers for the maintenance service space. Call this first to learn exact names and scenario ids.
+      description: Lists technicians (with certifications), machines, saved what-if scenarios and today's late-job numbers for the maintenance service space. Call this first to learn exact technician and machine names and scenario ids.
       inputs:
         space:
           title: Service space key
@@ -58,32 +58,32 @@ modules:
           title: Technicians out
           type: string
           required: false
-          description: Comma-separated technician names who are unavailable, e.g. "Omar, Lina".
+          description: Comma-separated technician names who are unavailable, e.g. "Ali, Rami".
         arrivals:
           title: Late arrivals
           type: string
           required: false
-          description: 'Comma-separated "Name: time" pairs for technicians who arrive late today, e.g. "Sara: 11:00" or "Ali: +2h".'
+          description: 'Comma-separated "Name: time" pairs for technicians who arrive late today, e.g. "Dina: 11:00" or "Ali: +2h".'
         departures:
           title: Early departures
           type: string
           required: false
-          description: 'Comma-separated "Name: time" pairs for technicians who leave early today, e.g. "Omar: 14:00".'
+          description: 'Comma-separated "Name: time" pairs for technicians who leave early today, e.g. "Ali: 14:00".'
         machinesDown:
           title: Machines that fail
           type: string
           required: false
-          description: Comma-separated machine names that break down (each adds an urgent repair job), e.g. "Compressor #2".
+          description: Comma-separated machine names that break down (each adds an urgent repair job), e.g. "Chiller 1" or "Cold Room 4".
         avoidLocations:
-          title: Location limits
+          title: Site limits
           type: string
           required: false
-          description: 'Comma-separated "Name: Site" pairs for technicians who cannot go somewhere, e.g. "Omar: Building B".'
+          description: 'Comma-separated "Name: Site" pairs for technicians who cannot go somewhere, e.g. "Zara: Northside Hospital".'
         maxJobs:
           title: Job caps
           type: string
           required: false
-          description: 'Comma-separated "Name: number" pairs limiting how many jobs someone gets, e.g. "Sara: 3".'
+          description: 'Comma-separated "Name: number" pairs limiting how many jobs someone gets, e.g. "Dina: 3".'
         parentScenario:
           title: Parent scenario
           type: string
@@ -109,7 +109,7 @@ modules:
           title: Work order
           type: string
           required: true
-          description: Work order key (e.g. FAC-12) or machine name.
+          description: Work order key (e.g. FAC-12) or machine name (e.g. "Chiller 1").
         scenario:
           title: Scenario
           type: string

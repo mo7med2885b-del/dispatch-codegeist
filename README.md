@@ -21,11 +21,11 @@ Judges install Dispatch from the Forge install link. No account or service beyon
 2. Open a service space, then **Queues**, then **Dispatch**.
 3. Click **Load demo maintenance data**.
 
-Loading the demo data creates 20 real tickets in that space. **Setup > Reset Dispatch data** removes the Dispatch data. It leaves the Jira tickets as they are.
+Loading the demo data creates 119 real tickets in that space. **Setup > Reset Dispatch data** removes the Dispatch data. It leaves the Jira tickets as they are.
 
 ## The problem
 
-Maintenance work orders pile up in a queue, but who can take each one depends on certifications, shifts, buildings and deadlines.
+Maintenance work orders pile up in a queue, but who can take each one depends on certifications, shifts, sites and deadlines.
 When someone calls in sick or a machine breaks, a manager re-plans by hand and has little time to check the SLA clock.
 Context that matters is also spread out: repair history in old tickets, and a technician's other work in other Jira spaces.
 
@@ -33,9 +33,9 @@ Context that matters is also spread out: repair history in old tickets, and a te
 
 1. **Load or link your data.** Demo data creates the technicians, machines and work orders. Setup links each technician to a real Jira user.
 2. **Plan.** The engine assigns every open work order and shows late jobs before and after, every move, and the reason for it.
-3. **Ask "what if".** Mark someone out, late or leaving early. Fail a machine. Block a building. Cap a person's jobs. Do it in the UI or in chat with the Rovo agent.
+3. **Ask "what if".** Mark someone out, late or leaving early. Fail a machine. Block a site. Cap a person's jobs. Do it in the UI or in chat with the Rovo agent.
 4. **Compare.** Branch scenarios in a tree and compare them side by side.
-5. **Approve and execute.** Dispatch reassigns the tickets in Jira, comments the reason on each one, and creates tickets for simulated breakdowns.
+5. **Approve and execute.** Dispatch reassigns the tickets in Jira, comments the reason on each one, and creates tickets for simulated breakdowns. A technician who is not linked to a Jira user gets a comment only: the Jira assignee stays as it was and Dispatch keeps the plan.
 6. **Undo.** One click (or one Rovo request) returns the last applied plan to the previous owners.
 
 ## How it works
@@ -64,7 +64,7 @@ flowchart LR
 | Keep the dataset and scenario tree | Forge KVS | Per service space, no outside database |
 | Add work in other spaces and team membership to each person's day | Forge function, Teamwork Graph | The plan reflects the whole organisation |
 
-The engine is plain code with no AI. It never breaks four hard rules: the technician is available, is certified for the machine type, is not blocked from the building, and stays under any job cap. Within those rules it prefers, in order: no critical job late, no job late, fewer unassigned jobs, less overtime, people with proven experience on the machine, fewer moved jobs, then balanced workload. The same input always gives the same plan.
+The engine is plain code with no AI. It never breaks four hard rules: the technician is available, is certified for the machine type, is not blocked from the site, and stays under any job cap. Within those rules it prefers, in order: no critical job late, no job late, fewer unassigned jobs, less overtime, people with proven experience on the machine, fewer moved jobs, then balanced workload. The same input always gives the same plan. The engine searches for a good plan under these rules. It does not prove that no better plan exists.
 
 ## How the sponsor tech is used
 
@@ -81,13 +81,32 @@ The engine is plain code with no AI. It never breaks four hard rules: the techni
 ## Features
 
 - Re-plans all open work orders in one pass, with a reason for every assignment and the next-best alternatives.
-- What-if rules: technician out, arrives late, leaves early, cannot go to a building, job cap, machine fails.
+- What-if rules: technician out, arrives late, leaves early, cannot go to a site, job cap, machine fails.
 - Scenario tree: up to 2 levels deep and 3 branches per scenario, with a compare table.
 - Repair history scores per technician and machine. Tickets resolved in Jira are added to the history.
 - Apply with a confirmation step. Undo the last applied plan.
-- Setup tab: link technicians to Jira users, edit certifications, home building and shift length, set machine criticality and building, choose the SLA source, reset.
+- Setup tab: link technicians to Jira users, edit certifications, home site and shift length, set machine criticality and site, choose the SLA source, reset.
 - Rovo agent conversation starters, plus times in plain words such as "11:00", "2pm" or "+2h" in the user's timezone.
 - Shows whether Teamwork Graph context is feeding the plan.
+- Stable re-plans: after a plan is executed, solving again right away moves 0 jobs (checked in 	est/stable-replan.test.mjs).
+
+## Stress test and speed
+
+The **stress test** is in the Dispatch UI (What-if tab). It asks "what if this person is out all day?" for every technician and "what if this machine fails now?" for every machine. The planning engine answers each question in the browser, and each answer is rated safe, watch or danger. The test lists the danger cases and the single points of failure (a certification that too few people hold).
+
+On the demo company, 34 of the 36 "one technician out" days still end with no late job. The two exceptions are the two controls engineers: only they are certified for controls, so when one is out, critical controls jobs stay late. A test checks this (`test/seed-demo.test.mjs`).
+
+How fast is the engine? These are real numbers from `node test/perf.mjs --big` (Node 26, one Windows laptop; times vary by machine). Each run includes the explanation for every job.
+
+| People | Open jobs | Time | Search | Late jobs before -> after |
+|---:|---:|---:|---|---|
+| 36 | 120 | 20 ms | exact (the demo company, hero scenario) | 20 -> 0 |
+| 36 | 120 | 20 ms | exact | 23 -> 0 |
+| 102 | 340 | 140 ms | exact | 67 -> 0 |
+| 300 | 1,000 | 1.8 s | exact | 190 -> 0 |
+| 1,002 | 3,340 | 3.8 s | repair | 637 -> 0 |
+
+The first row is the demo company. The other rows are **generated copies of a small test site** (6 people and 20 jobs per copy, about 5% of the people out), made to measure speed. They are not customer data. The engine counts the options it checks (23,990 for the demo company hero scenario) and the app shows that number.
 
 ## Project structure
 
@@ -96,18 +115,19 @@ The engine is plain code with no AI. It never breaks four hard rules: the techni
 | `manifest.yml` | Forge modules: queue page, Rovo agent, `rovo:mcp`, actions, scopes |
 | `src/engine/solver.js` | Deterministic planner (greedy start, then local search) |
 | `src/engine/rules.js` | What-if rules and validation |
+| `src/engine/stress.js` | Stress test: every technician out and every machine failing |
 | `src/engine/history.js` | Repair-history scores |
 | `src/data/jira.js` | Jira and JSM REST wrappers |
 | `src/data/twg.js` | Teamwork Graph queries |
 | `src/data/store.js` | Forge KVS access |
-| `src/data/seed.js` | Demo dataset generator |
+| `src/data/seed.js` | Demo dataset generator (cooling service company) |
 | `src/service.js` | Shared operations: state, scenarios, execute, undo, setup |
 | `src/index.js` | Resolver for the UI, and exports of the Rovo/MCP functions |
 | `src/actions.js` | Rovo actions and MCP tools |
 | `prompts/agent.txt` | Rovo agent instructions |
 | `static/app/` | Custom UI (React) |
-| `test/engine.test.mjs` | Engine checks |
-| `test/time.test.mjs` | Time-parsing checks |
+| `test/*.test.mjs` | Engine, time, scenarios, demo data, stable re-plans, stress test, speed, service and Rovo action checks |
+| `test/perf.mjs` | Speed table (`--big` adds 1,000 people) |
 
 ## Run it yourself
 
@@ -138,13 +158,14 @@ Then open a service space, then **Queues**, then **Dispatch**, and click **Load 
 
 **Test data**
 
-`src/data/seed.js` builds the demo set. It has 6 technicians, 10 machines in 3 buildings, 20 open work orders and about 4 months of past repairs. It uses a fixed random seed, so every site gets the same story. Technicians map to real site users when available.
+`src/data/seed.js` builds the demo set. It is a cooling service company with 36 technicians, 42 machines at 12 sites, 119 open work orders and 670 past repairs from about 4 months. It uses a fixed random seed, so every site gets the same story. Technicians take the names of real site users when available (up to 36). The hero scenario is: three technicians are out and a hospital chiller fails.
 
 **Tests (no Forge or network needed)**
 
 ```bash
-node test/engine.test.mjs   # determinism, hard rules, partial-day rules
-node test/time.test.mjs     # plain-language time parsing in several timezones
+node --test test/            # every *.test.mjs file
+node test/engine.test.mjs   # one file: determinism, hard rules, partial-day rules
+node test/perf.mjs --big    # speed table (adds 1,000 people)
 ```
 
 **Preview the UI locally with fake data**
@@ -159,10 +180,12 @@ On `localhost` the UI uses a built-in mock of the backend with the demo dataset.
 
 - Teamwork Graph access is a **Forge Preview** API. If it is unavailable or a scope is missing, Dispatch plans without that context and the UI says so.
 - The MCP tools need a **site admin** to enable them in the Atlassian Rovo MCP server settings.
-- The first load takes about 15 seconds.
-- Demo technicians are mapped to the first users of your site. Link them to the right people in Setup before you execute a plan on real tickets.
+- Loading the demo data creates 119 tickets and runs in several steps. If it stops, load again: it continues and creates each ticket once.
+- Demo technicians take the names of the first users of your site. Link them to the right people in Setup before you execute a plan on real tickets. Technicians without a linked Jira user are only commented on: Execute does not change the Jira assignee for them.
 - Outside work from Teamwork Graph is an estimate (0.5 hours per open item, capped at 3 hours), not a measured duration.
 - Scenarios go two levels deep, with at most three branches each.
+- For very large sites (from 1,200 open jobs) the engine switches to a faster repair search. In our measurements its plans cost about 6% to 22% more than the exact search, and the demo company always uses the exact search.
+- The larger sizes in the speed table are generated copies of a small test site, not customer data.
 
 ## Next
 

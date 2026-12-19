@@ -56,7 +56,7 @@ const SWAP_PARTNERS = 15; // repair mode: how many other technicians to try swap
 
 /**
  * Auto mode picks 'repair' when the problem has at least this many open jobs.
- * Measured with test/perf.mjs: the exact search needs about 1 to 1.5 s for 1000 jobs
+ * Measured with test/perf.mjs: the exact search needs about 1.5 to 2 s for 1000 jobs
  * (300 people) and grows roughly with the square of the job count (7 s for 2000 jobs),
  * so from 1200 jobs on the repair search is used.
  */
