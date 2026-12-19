@@ -424,7 +424,9 @@ export async function createScenario(projectKey, { parentId = 'root', label, rul
   if (tree.nodes.filter((n) => n.parentId === parent.id).length >= MAX_CHILDREN) throw new Error(`"${parent.label}" already has ${MAX_CHILDREN} branches. Delete one first.`);
   if (!rules || !rules.length) throw new Error('A what-if needs at least one change.');
   rules.forEach((r) => validateRule(r, ds));
-  const id = `s${Date.now().toString(36)}`;
+  // The time makes the id; if two branches are made in the same millisecond, add a counter so ids never repeat.
+  let id = `s${Date.now().toString(36)}`;
+  for (let n = 2; tree.nodes.some((x) => x.id === id); n++) id = `s${Date.now().toString(36)}-${n}`;
   const node = {
     id, parentId: parent.id,
     label: (label && String(label).slice(0, 60)) || rules.map((r) => describeRule(r, ds, timeZone)).join(' + '),

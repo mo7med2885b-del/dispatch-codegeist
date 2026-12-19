@@ -210,7 +210,12 @@ await test('execute: a failed comment on a comment-only ticket means no change f
   const failedKeys = res.results.filter((r) => !r.ok).map((r) => r.key);
   const plan = await service.runScenario(KEY, 'Today');
   assert.ok(failedKeys.every((k) => s.workOrders.find((w) => w.id === k).assigneeTechId !== null));
-  assert.ok(plan.jobs.filter((j) => j.moved).length >= failedKeys.length, 'the unfinished moves are still to do');
+  // Tickets still owned by the person who is out must still be moved. Optional moves may be dropped:
+  // the re-plan keeps today's owners when that costs no more.
+  const stillOut = failedKeys.filter((k) => s.workOrders.find((w) => w.id === k).assigneeTechId === 'T1');
+  assert.ok(stillOut.length > 0);
+  assert.ok(stillOut.every((k) => plan.jobs.find((j) => j.id === k).moved), 'the unfinished moves are still to do');
+  assert.strictEqual(plan.metrics.after.late, 0);
 });
 
 // ------------------------------------------------------------ Setup with 36 technicians

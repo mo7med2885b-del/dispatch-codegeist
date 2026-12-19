@@ -18,7 +18,9 @@
  *
  * Two search modes (same cost function, same hard rules):
  *   - 'exact'  : greedy start from nothing, then try every single move and every swap
- *                until nothing improves. Used for small and medium problems.
+ *                until nothing improves. When jobs already have owners, the same search is also
+ *                run from today's owners and the cheaper plan wins (a tie keeps today's owners),
+ *                so solving again right after Execute moves nothing. Used for small and medium problems.
  *   - 'repair' : start from today's owners (when they are still allowed to do the job),
  *                place only the uncovered jobs greedily, then improve only the jobs of
  *                technicians who have late jobs, with a limited set of swap partners.
@@ -446,11 +448,10 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
     }
   }
 
-  if (mode === 'exact') {
-    for (let ji = 0; ji < J; ji++) place(ji);
-    exactSearch();
-  } else {
-    // Warm start: everyone keeps today's jobs when they may still do them.
+  /** Start from today's owners: everyone keeps their jobs when they may still do them. */
+  function warmStart() {
+    for (let ti = 0; ti < T; ti++) lists[ti] = [];
+    owner.fill(-1);
     const uncovered = [];
     for (let ji = 0; ji < J; ji++) {
       const ti = curIdx[ji];
@@ -464,9 +465,42 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
       lateOf[ti] = side.late;
     }
     for (const ji of uncovered) place(ji);
-    repairSearch();
   }
 
+  /** Total cost of the plan in the plan state (all technicians, plus jobs nobody does). */
+  function planTotal() {
+    let sum = 0;
+    for (let ti = 0; ti < T; ti++) sum += cost[ti];
+    for (let ji = 0; ji < J; ji++) if (owner[ji] < 0) sum += unCost[ji];
+    return sum;
+  }
+
+  if (mode === 'exact') {
+    // Plan A: build from nothing, then improve.
+    for (let ji = 0; ji < J; ji++) place(ji);
+    exactSearch();
+    // Plan B (only when jobs already have owners): keep today's owners, then improve.
+    // The result must never cost more than "keep the plan we have", and on a tie the
+    // current owners win. That makes a re-plan after Execute a fixed point (0 moves).
+    if (curIdx.some((ti) => ti >= 0)) {
+      const savedLists = lists.slice();
+      const savedCost = cost.slice();
+      const savedLate = lateOf.slice();
+      const savedOwner = owner.slice();
+      const totalA = planTotal();
+      warmStart();
+      exactSearch();
+      if (planTotal() > totalA + TIE) {
+        for (let ti = 0; ti < T; ti++) lists[ti] = savedLists[ti];
+        cost.set(savedCost);
+        lateOf.set(savedLate);
+        owner.set(savedOwner);
+      }
+    }
+  } else {
+    warmStart();
+    repairSearch();
+  }
   // ---- Final timing of the chosen plan.
   const afterOut = { timing: new Array(J), load: new Array(T) };
   let planCost = 0;
