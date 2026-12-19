@@ -10,7 +10,7 @@ import { SpofCard, ScaleBench } from './StressExtras';
 import { useStressRun } from './StressRun';
 import { EmergencyBar } from './Emergency';
 import DecisionPanel, { evidenceOf } from './DecisionPanel';
-import { effectiveRules, depthOf, makeSolver, makeComparer, goalWord, describeRule, personChips } from './model';
+import { effectiveRules, depthOf, makeSolver, makeComparer, makeEligibleCounter, goalWord, describeRule, personChips } from './model';
 
 /**
  * Dispatch: team context in -> a decision out -> work moves forward in Jira.
@@ -91,6 +91,8 @@ export default function App() {
     const option = decision.comparison.options.find((o) => o.goal === goal) || decision.comparison.options[0];
     return { ...option.result, scenario: { id: selected.id, label: selected.label } };
   }, [decision, goal, selected]);
+  // How many technicians could take each job (for the evidence line in the changes table).
+  const eligibleCount = useMemo(() => (dataset && plan ? makeEligibleCounter(dataset, plan.rules, now) : null), [dataset, plan, now]);
   // The same choice for the live preview in the person panel.
   const goalSolver = useMemo(() => (dataset && goal && goal !== 'balanced' ? makeSolver(dataset, now, goal) : solveRules), [dataset, now, goal, solveRules]);
 
@@ -323,7 +325,7 @@ export default function App() {
           <TeamCards technicians={dataset.technicians} plan={plan} teamContext={server.teamContext} rules={planRules} chipsFor={(rules, id) => personChips(rules, id, fmt)} onOpen={setPanelTech} />
           <Flags flags={plan.flags} />
           <Timeline plan={plan} technicians={dataset.technicians} outIds={outIds} onOpen={setPanelTech} />
-          <PlanTable plan={plan} technicians={dataset.technicians} />
+          <PlanTable plan={plan} technicians={dataset.technicians} eligibleCount={eligibleCount} />
         </>
       )}
 

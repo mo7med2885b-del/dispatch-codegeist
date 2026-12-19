@@ -48,61 +48,109 @@ export function Availability({ technicians, outIds, onToggle, disabled }) {
 
 const nameOf = (techs, id) => (techs.find((t) => t.id === id) || {}).name || 'Unassigned';
 
-/** The plan: every move with its reason and the next-best alternatives. */
-export function PlanTable({ plan, technicians }) {
+/** "35 min", "1 h 5 min". */
+const dur = (min) => (min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ''}`);
+
+/** One runner-up in plain words: who, when they would finish compared with the chosen person, and the plan cost. */
+function altText(j, a) {
+  let when;
+  if (a.late) when = 'would finish late';
+  else {
+    const diff = Math.round((Date.parse(a.finish) - Date.parse(j.finish)) / 60000);
+    when = diff === 0 ? 'finishes at the same time' : diff > 0 ? `finishes ${dur(diff)} later` : `finishes ${dur(-diff)} earlier`;
+  }
+  const cost = a.extraCost > 0 ? `+${a.extraCost} cost` : a.extraCost === 0 ? 'same cost' : `${a.extraCost} cost`;
+  return `${a.name}, ${when}, ${cost}`;
+}
+
+/** Short evidence line under the reason: how many people could do the job and who came second. */
+function evidenceLine(j, eligible) {
+  if (!j.toTechId) return null;
+  const parts = [];
+  if (typeof eligible === 'number' && eligible > 0) parts.push(eligible === 1 ? 'The only eligible technician' : `Chosen among ${eligible} eligible technicians`);
+  const a = j.alternatives && j.alternatives[0];
+  if (a) parts.push(`Runner-up: ${altText(j, a)}`);
+  return parts.length ? parts.join(' · ') : null;
+}
+
+/** The plan: every move with its reason, how many people could take it, and the runner-up. */
+export function PlanTable({ plan, technicians, eligibleCount }) {
   const [showAll, setShowAll] = useState(false);
   const [open, setOpen] = useState(null);
   const rows = showAll ? plan.jobs : plan.moves;
+  const toggle = (id) => setOpen(open === id ? null : id);
   return (
     <div className="card">
       <div className="row">
         <h3 style={{ margin: 0 }}>{showAll ? `Full plan (${plan.jobs.length} jobs)` : `Changes (${plan.moves.length})`}</h3>
         <div className="spacer" />
+        <span className="muted">Click a row to see the other choices the engine priced.</span>
         <button className="btn subtle" onClick={() => setShowAll(!showAll)}>{showAll ? 'Show changes only' : 'Show full plan'}</button>
       </div>
       {rows.length === 0 ? (
         <p className="muted">No changes needed. The current assignments already respect every rule.</p>
       ) : (
-        <table className="grid" style={{ marginTop: 8 }}>
+        <div className="table-scroll">
+        <table className="grid plan-grid" style={{ marginTop: 8 }}>
           <thead>
             <tr><th>Work order</th><th>Machine</th><th>From → To</th><th>Finish / SLA</th><th>Why</th></tr>
           </thead>
           <tbody>
-            {rows.map((j) => (
-              <React.Fragment key={j.id}>
-                <tr className="clickable" onClick={() => setOpen(open === j.id ? null : j.id)}>
-                  <td>
-                    {j.synthetic ? <span className="lozenge new">New</span> : (
-                      <button className="link" onClick={(e) => { e.stopPropagation(); openIssue(j.id); }}>{j.id}</button>
-                    )}
-                    <div className="muted">{j.title}</div>
-                  </td>
-                  <td><span className={`lozenge ${j.criticality}`}>{j.criticality}</span><div>{j.machineName}</div><div className="muted">{j.location}</div></td>
-                  <td>{j.fromTechId ? nameOf(technicians, j.fromTechId) : '-'} → <strong>{nameOf(technicians, j.toTechId)}</strong></td>
-                  <td>
-                    {fmtTime(j.finish)} / {fmtTime(j.dueAt)}{' '}
-                    <span className={`lozenge ${j.late ? 'late' : 'ok'}`}>{j.late ? 'late' : 'on time'}</span>
-                  </td>
-                  <td className="why">{j.reason}</td>
-                </tr>
-                {open === j.id && (
-                  <tr>
-                    <td colSpan={5}>
-                      <div className="alts">
-                        <strong>Next-best options: </strong>
-                        {j.alternatives.length === 0 ? 'none (no one else is eligible)' : j.alternatives.map((a) => (
-                          <span key={a.techId} style={{ marginRight: 16 }}>
-                            {a.name}: finishes {fmtTime(a.finish)}{a.late ? ' (late)' : ''}, {a.experience} past repairs
-                          </span>
-                        ))}
-                      </div>
+            {rows.map((j) => {
+              const evidence = evidenceLine(j, eligibleCount ? eligibleCount(j) : null);
+              const isOpen = open === j.id;
+              return (
+                <React.Fragment key={j.id}>
+                  <tr
+                    className={`clickable ${isOpen ? 'row-selected' : ''}`}
+                    tabIndex={0}
+                    aria-expanded={isOpen}
+                    onClick={() => toggle(j.id)}
+                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(j.id); } }}
+                  >
+                    <td>
+                      {j.synthetic ? <span className="lozenge new">New</span> : (
+                        <button className="link" onClick={(e) => { e.stopPropagation(); openIssue(j.id); }}>{j.id}</button>
+                      )}
+                      <div className="muted">{j.title}</div>
+                    </td>
+                    <td><span className={`lozenge ${j.criticality}`}>{j.criticality}</span><div>{j.machineName}</div><div className="muted">{j.location}</div></td>
+                    <td>{j.fromTechId ? nameOf(technicians, j.fromTechId) : '-'} → <strong>{nameOf(technicians, j.toTechId)}</strong></td>
+                    <td>
+                      {fmtTime(j.finish)} / {fmtTime(j.dueAt)}{' '}
+                      <span className={`lozenge ${j.late ? 'late' : 'ok'}`}>{j.late ? 'late' : 'on time'}</span>
+                    </td>
+                    <td className="why">
+                      {j.reason}
+                      {evidence && <div className="why-evidence">{evidence}</div>}
                     </td>
                   </tr>
-                )}
-              </React.Fragment>
-            ))}
+                  {isOpen && (
+                    <tr>
+                      <td colSpan={5}>
+                        <div className="alts">
+                          <strong>Other choices the engine priced for this job: </strong>
+                          {j.alternatives.length === 0 ? 'none (no one else is eligible)' : (
+                            <ul className="alts-list">
+                              {j.alternatives.map((a, i) => (
+                                <li key={a.techId}>
+                                  <strong>{i === 0 ? 'Runner-up' : 'Next'}: {a.name}</strong>{' '}
+                                  {a.late ? 'would finish late' : `finishes ${fmtTime(a.finish)}`}, {a.experience} past repair{a.experience === 1 ? '' : 's'}, {a.extraCost > 0 ? `+${a.extraCost} on the plan's cost` : a.extraCost === 0 ? 'same plan cost' : `${a.extraCost} on the plan's cost`}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                          <div className="muted">Cost is the engine's score for the whole plan (late jobs, overtime, changes, experience). Lower is better; the chosen person gives the lowest.</div>
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </React.Fragment>
+              );
+            })}
           </tbody>
         </table>
+        </div>
       )}
     </div>
   );

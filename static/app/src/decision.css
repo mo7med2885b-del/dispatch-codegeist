@@ -70,3 +70,9 @@
 .app .hero-stats { grid-template-columns: repeat(2, minmax(140px, 1fr)); gap: 10px; }
 .app .proof-chip { margin: 10px 0 14px; }
 .modal-facts dt, .modal-facts dd { margin: 0; padding: 0; text-align: left; }
+
+/* ---------- changes table: evidence per move ---------- */
+.plan-grid td.why { min-width: 260px; }
+.why-evidence { margin-top: 4px; font-size: 12px; color: var(--c-subtlest); }
+.alts-list { margin: 6px 0; padding-left: 18px; }
+.alts-list li { margin: 2px 0; }
