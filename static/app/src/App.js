@@ -105,9 +105,9 @@ export default function App() {
           <h2>Plan maintenance work in one click</h2>
           <p>When someone is out or a machine fails, Dispatch re-plans every open work order using your team's context (certifications, workload, SLA deadlines, repair history and Teamwork Graph). Then it applies the plan in Jira after you approve.</p>
           <div className="onboard-grid">
-            <div><strong>20</strong><span>work orders created as tickets in this space</span></div>
-            <div><strong>6</strong><span>technicians mapped to people on this site</span></div>
-            <div><strong>10</strong><span>machines in 3 buildings, with repair history</span></div>
+            <div><strong>~120</strong><span>work orders created as tickets in this space</span></div>
+            <div><strong>36</strong><span>technicians mapped to people on this site</span></div>
+            <div><strong>42</strong><span>machines at 12 customer sites, with repair history</span></div>
           </div>
           <button className="btn primary lg" disabled={busy} onClick={seed}>{busy && <span className="spinner" />}{busy ? 'Creating work orders…' : 'Load demo maintenance data'}</button>
         </div>
@@ -301,7 +301,7 @@ export default function App() {
               <div className="card">
                 <h3>Edit with AI</h3>
                 <div className="form">
-                  <textarea placeholder={'e.g. "Omar also can\'t go to Building B, and Sara takes at most 3 jobs"'} value={aiText} onChange={(e) => setAiText(e.target.value)} />
+                  <textarea placeholder={'e.g. "Omar also can\'t go to Northside Hospital, and Sara takes at most 3 jobs"'} value={aiText} onChange={(e) => setAiText(e.target.value)} />
                   <button className="btn discovery" disabled={!aiText.trim()} onClick={editWithAi}>Ask Rovo to branch from here</button>
                 </div>
               </div>

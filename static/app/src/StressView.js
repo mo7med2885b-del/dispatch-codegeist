@@ -166,7 +166,7 @@ function AddButton({ result, api, compact }) {
   );
 }
 
-/** Heat map row: one tile per scenario. Machines are grouped by building with a small gap. */
+/** Heat map row: one tile per scenario. Machines are grouped by customer site with a small gap. */
 function HeatRow({ title, hint, items, results, selectedId, onOpen }) {
   let lastGroup = null;
   return (
@@ -262,7 +262,7 @@ export function StressPanel({ stress, dataset, api }) {
 
       <div className="sx-map" ref={mapRef}>
         <HeatRow title="If this person is out" hint={`${techs.length} people`} items={techItems} results={results} selectedId={open && open.id} onOpen={openTileStable} />
-        <HeatRow title="If this machine fails" hint={`${machines.length} machines, grouped by building`} items={machItems} results={results} selectedId={open && open.id} onOpen={openTileStable} />
+        <HeatRow title="If this machine fails" hint={`${machines.length} machines, grouped by customer site`} items={machItems} results={results} selectedId={open && open.id} onOpen={openTileStable} />
         {openResult && <Detail result={openResult} api={api} pos={open} onClose={close} />}
       </div>
 
