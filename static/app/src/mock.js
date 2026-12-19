@@ -8,7 +8,8 @@
  *   ?busy=1   (with empty) the second loading step answers "someone else is loading" once
  */
 import { buildDemoDataset } from './engine/seed';
-import { effectiveRules, makeSolver } from './model';
+import { effectiveRules } from './model';
+import { solve, getGoal } from './engine/solver';
 
 const now = Date.now();
 const ds = buildDemoDataset([], now);
@@ -16,6 +17,7 @@ const ds = buildDemoDataset([], now);
 ds.technicians.forEach((t, i) => { if (i < 4) t.accountId = `acc-${i}`; });
 ds.teamContext = { ok: true, fetchedAt: new Date(now).toISOString(), byTech: Object.fromEntries(ds.technicians.map((t, i) => [t.id, { outsideOpenItems: i % 3, outsideHours: (i % 3) * 0.5, sample: [], teams: ['Team Pulse', 'Team Atlas'].slice(0, 1 + (i % 2)) }])) };
 let lastExecution = null;
+let stateNow = now; // the moment the page last loaded the state: Execute plans around the same moment
 let settings = { slaSource: 'demo' };
 let nodes = [{ id: 'root', parentId: null, label: 'Today', rules: [], createdBy: 'system' }];
 const delay = (v, ms = 150) => new Promise((r) => setTimeout(() => r(v), ms));
@@ -43,10 +45,14 @@ async function mockSeedDemo() {
 }
 
 /** Apply the chosen scenario to the mock data the way the server does, and report the same counts. */
-function mockExecute(scenarioId) {
+function mockExecute(scenarioId, goalId) {
   const node = nodes.find((n) => n.id === scenarioId) || nodes[0];
   const rules = effectiveRules(nodes, node.id);
-  const plan = makeSolver(ds, Date.now())(rules);
+  // Same as the server: the plan is solved for the chosen goal, and the evidence is kept with the result.
+  const goal = getGoal(goalId).id;
+  const plan = solve(ds, rules, stateNow, { goal });
+  const optionsChecked = plan.stats.optionsChecked;
+  const certificate = !!(plan.stats.certificate && plan.stats.certificate.verified);
   const todo = plan.jobs.filter((j) => j.moved || j.synthetic);
   const techById = Object.fromEntries(ds.technicians.map((t) => [t.id, t]));
   const results = [];
@@ -66,9 +72,9 @@ function mockExecute(scenarioId) {
   }
   const reassigned = results.filter((r) => r.assigned).length;
   const commentedOnly = results.length - reassigned;
-  lastExecution = { at: new Date().toISOString(), scenario: node.label, lateBefore: plan.metrics.before.late, lateAfter: plan.metrics.after.late, changed: results.length, reassigned, commentedOnly, failed: 0, undoable: changes.length > 0, changes };
+  lastExecution = { at: new Date().toISOString(), scenario: node.label, goal, optionsChecked, certificate, lateBefore: plan.metrics.before.late, lateAfter: plan.metrics.after.late, changed: results.length, reassigned, commentedOnly, failed: 0, undoable: changes.length > 0, changes };
   nodes = [{ id: 'root', parentId: null, label: 'Today', rules: rules.filter((r) => r.type !== 'machineDown'), createdBy: 'system' }];
-  return { scenario: node.label, metrics: plan.metrics, results, changed: results.length, reassigned, commentedOnly, failed: 0 };
+  return { scenario: node.label, goal, optionsChecked, certificate, metrics: plan.metrics, results, changed: results.length, reassigned, commentedOnly, failed: 0 };
 }
 
 function mockUndo() {
@@ -87,12 +93,12 @@ export async function mockCall(name, payload = {}) {
   switch (name) {
     case 'getState':
       if (!ready) return delay({ projectKey: 'DEMO', ready: false, ...(seedStep > 0 ? { seeding: { created: seedCreated(), total: ds.workOrders.length } } : {}) });
-      return delay({ ready: true, serverNow: new Date().toISOString(), workOrders: ds.workOrders, technicians: ds.technicians, machines: ds.machines, history: ds.history, historyCount: ds.history.length, teamContext: ds.teamContext, nodes, lastExecution, settings, sla: { fetchedAt: null, found: 0 }, limits: { maxDepth: 2, maxChildren: 3 } });
+      return delay({ ready: true, serverNow: new Date().toISOString(), workOrders: ds.workOrders, technicians: ds.technicians, machines: ds.machines, history: ds.history, historyCount: ds.history.length, teamContext: ds.teamContext, nodes, lastExecution, settings, sla: { fetchedAt: null, found: 0 }, limits: { maxDepth: 2, maxChildren: 3 } }).then((s) => { stateNow = Date.now(); return s; });
     case 'seedDemo': return mockSeedDemo();
     case 'setTodayRules': nodes = nodes.map((n) => (n.id === 'root' ? { ...n, rules: payload.rules } : n)); return delay(nodes[0]);
     case 'createScenario': { const n = { id: `s${Date.now().toString(36)}`, parentId: payload.parentId, label: payload.label || 'What-if', rules: payload.rules, createdBy: payload.source === 'stress' ? 'stress' : 'user' }; nodes = [...nodes, n]; return delay(n); }
     case 'deleteScenario': nodes = nodes.filter((n) => n.id !== payload.scenarioId); return delay({ removed: 1 });
-    case 'executeScenario': return delay(mockExecute(payload.scenarioId), 600);
+    case 'executeScenario': return delay(mockExecute(payload.scenarioId, payload.goal), 600);
     case 'listAssignableUsers': return delay(ds.technicians.map((t, i) => ({ accountId: `acc-${i}`, displayName: t.name })));
     case 'updateSetup':
       for (const p of payload.technicians || []) Object.assign(ds.technicians.find((t) => t.id === p.id), p);

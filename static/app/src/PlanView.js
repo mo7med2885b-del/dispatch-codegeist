@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { fmtTime, openIssue } from './api';
+import { VerifiedText } from './DecisionPanel';
 
 /** Before -> after numbers. The one picture judges and managers should remember. */
 export function Metrics({ metrics }) {
@@ -135,42 +136,80 @@ export function executeSummary(plan, technicians) {
   return { total: todo.length, reassigned: todo.length - commentJobs.length, commentedOnly: commentJobs.length, unlinked };
 }
 
-/** Execute with an explicit confirmation step: the manager approves, Dispatch applies. */
-export function ExecuteBar({ plan, technicians, onExecute, onSetup, busy }) {
+/**
+ * Execute with an explicit confirmation dialog: the manager approves, Dispatch applies.
+ * `goal` is the name of the chosen plan, `evidence` the numbers from the engine for the choices (see evidenceOf).
+ */
+export function ExecuteBar({ plan, technicians, onExecute, onSetup, busy, goal, evidence }) {
   const [confirming, setConfirming] = useState(false);
   const sum = executeSummary(plan, technicians);
   const changes = sum.total;
   if (!changes) return <div className="execute-inline"><span className="muted">Nothing to apply: the current assignments already fit every rule.</span></div>;
-  const names = sum.unlinked.length > 3 ? `${sum.unlinked.slice(0, 3).join(', ')} and ${sum.unlinked.length - 3} more` : sum.unlinked.join(', ');
   return (
-    <div className={`execute-inline ${confirming ? 'confirm' : ''}`}>
-      {!confirming ? (
-        <>
-          <button className="btn primary" onClick={() => setConfirming(true)} disabled={busy}>Execute {changes} change{changes === 1 ? '' : 's'} in Jira</button>
-          <span className="muted">Reassigns tickets and comments the reason on each. You approve first.</span>
-        </>
-      ) : (
-        <>
-          <div className="confirm-text">
-            <strong>Apply {changes} change{changes === 1 ? '' : 's'} in Jira now?</strong>
-            <ul>
-              <li><strong>{sum.reassigned}</strong> ticket{sum.reassigned === 1 ? '' : 's'} will be reassigned in Jira.</li>
-              {sum.commentedOnly > 0 && (
-                <li>
-                  <strong>{sum.commentedOnly}</strong> ticket{sum.commentedOnly === 1 ? '' : 's'} go{sum.commentedOnly === 1 ? 'es' : ''} to {sum.unlinked.length} technician{sum.unlinked.length === 1 ? '' : 's'} with no linked Jira user ({names}): only a comment is added, the assignee stays the same.{' '}
-                  {onSetup && <button className="link" onClick={() => { setConfirming(false); onSetup(); }}>Link them in Setup</button>}
-                </li>
-              )}
-            </ul>
-          </div>
-          <div className="confirm-actions">
-            <button className="btn primary" onClick={() => { setConfirming(false); onExecute(); }} disabled={busy}>
-              {busy && <span className="spinner" />}Yes, apply
-            </button>
-            <button className="btn subtle" onClick={() => setConfirming(false)} disabled={busy}>Cancel</button>
-          </div>
-        </>
+    <div className="execute-inline">
+      <button className="btn primary lg" onClick={() => setConfirming(true)} disabled={busy}>
+        {busy && <span className="spinner" />}Execute {changes} change{changes === 1 ? '' : 's'} in Jira
+      </button>
+      <span className="muted">Reassigns tickets and comments the reason on each. You approve first.</span>
+      {confirming && (
+        <ConfirmDialog
+          plan={plan}
+          sum={sum}
+          goal={goal}
+          evidence={evidence}
+          busy={busy}
+          onSetup={onSetup ? () => { setConfirming(false); onSetup(); } : null}
+          onCancel={() => setConfirming(false)}
+          onApply={() => { setConfirming(false); onExecute(); }}
+        />
       )}
+    </div>
+  );
+}
+
+/** Modal dialog. Escape or a click outside cancels. Tab stays inside. Focus goes back to the Execute button. */
+function ConfirmDialog({ plan, sum, goal, evidence, busy, onSetup, onCancel, onApply }) {
+  const box = useRef(null);
+  useEffect(() => {
+    const opener = document.activeElement;
+    if (box.current) box.current.focus();
+    return () => { if (opener && opener.focus) opener.focus(); };
+  }, []);
+  const onKey = (e) => {
+    if (e.key === 'Escape') { e.stopPropagation(); onCancel(); return; }
+    if (e.key !== 'Tab' || !box.current) return;
+    const items = [...box.current.querySelectorAll('button:not([disabled])')];
+    if (!items.length) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (e.shiftKey && (document.activeElement === first || document.activeElement === box.current)) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  };
+  const names = sum.unlinked.length > 3 ? `${sum.unlinked.slice(0, 3).join(', ')} and ${sum.unlinked.length - 3} more` : sum.unlinked.join(', ');
+  const m = plan.metrics;
+  return (
+    <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onCancel(); }}>
+      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="exec-title" ref={box} tabIndex={-1} onKeyDown={onKey}>
+        <h2 id="exec-title">Apply {sum.total} change{sum.total === 1 ? '' : 's'} in Jira now?</h2>
+        <dl className="modal-facts">
+          {goal && <div><dt>Plan</dt><dd><strong>{goal}</strong></dd></div>}
+          <div><dt>Result</dt><dd>Late jobs {m.before.late} → <strong>{m.after.late}</strong>, critical late {m.before.criticalLate} → <strong>{m.after.criticalLate}</strong></dd></div>
+          {evidence && (
+            <div><dt>Evidence</dt><dd><strong>{evidence.total.toLocaleString('en-US')}</strong> options checked, <VerifiedText ev={evidence} /></dd></div>
+          )}
+          <div><dt>In Jira</dt><dd><strong>{sum.reassigned}</strong> ticket{sum.reassigned === 1 ? '' : 's'} reassigned, <strong>{sum.commentedOnly}</strong> commented only</dd></div>
+        </dl>
+        {sum.commentedOnly > 0 && (
+          <p className="muted modal-note">
+            {sum.commentedOnly} ticket{sum.commentedOnly === 1 ? ' goes' : 's go'} to {sum.unlinked.length} technician{sum.unlinked.length === 1 ? '' : 's'} with no linked Jira user ({names}): only a comment is added, the assignee stays the same.{' '}
+            {onSetup && <button type="button" className="link" onClick={onSetup}>Link them in Setup</button>}
+          </p>
+        )}
+        <div className="modal-actions">
+          <button className="btn subtle" onClick={onCancel} disabled={busy}>Cancel</button>
+          <button className="btn primary" onClick={onApply} disabled={busy}>{busy && <span className="spinner" />}Yes, apply</button>
+        </div>
+      </div>
     </div>
   );
 }

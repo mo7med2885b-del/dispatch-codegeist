@@ -9,7 +9,8 @@ import { StressPanel } from './StressView';
 import { SpofCard, ScaleBench } from './StressExtras';
 import { useStressRun } from './StressRun';
 import { EmergencyBar } from './Emergency';
-import { effectiveRules, depthOf, makeSolver, describeRule, personChips } from './model';
+import DecisionPanel, { evidenceOf } from './DecisionPanel';
+import { effectiveRules, depthOf, makeSolver, makeComparer, goalWord, describeRule, personChips } from './model';
 
 /**
  * Dispatch: team context in -> a decision out -> work moves forward in Jira.
@@ -29,6 +30,7 @@ export default function App() {
   const [fatal, setFatal] = useState(null);
   const [aiText, setAiText] = useState('');
   const [confirmUndo, setConfirmUndo] = useState(false);
+  const [goalPick, setGoalPick] = useState(null); // { goal, key }: the choice made on the Plan tab, for one rule set
   const [seedProg, setSeedProg] = useState(null); // { created, total } while the demo data is loading
   const toastTimer = useRef(null);
   const mounted = useRef(true);
@@ -77,11 +79,20 @@ export default function App() {
   }, [nodes, solveRules, dataset]);
 
   const selected = enriched.find((n) => n.id === selectedId) || enriched[0];
+  // The four choices (goals) for the selected scenario, solved once and cached, so switching is instant.
+  const comparer = useMemo(() => (dataset ? makeComparer(dataset, now) : null), [dataset, now]);
+  const decision = useMemo(() => (comparer && selected ? comparer(effectiveRules(nodes, selected.id)) : null), [comparer, nodes, selected]);
+  // The chosen goal: the manager's pick for this rule set, otherwise the engine's recommendation.
+  const goal = decision
+    ? (goalPick && goalPick.key === decision.key && decision.comparison.options.some((o) => o.goal === goalPick.goal) ? goalPick.goal : decision.comparison.recommended)
+    : null;
   const plan = useMemo(() => {
-    if (!solveRules || !selected) return null;
-    const res = solveRules(effectiveRules(nodes, selected.id));
-    return { ...res, scenario: { id: selected.id, label: selected.label } };
-  }, [solveRules, nodes, selected]);
+    if (!decision || !selected) return null;
+    const option = decision.comparison.options.find((o) => o.goal === goal) || decision.comparison.options[0];
+    return { ...option.result, scenario: { id: selected.id, label: selected.label } };
+  }, [decision, goal, selected]);
+  // The same choice for the live preview in the person panel.
+  const goalSolver = useMemo(() => (dataset && goal && goal !== 'balanced' ? makeSolver(dataset, now, goal) : solveRules), [dataset, now, goal, solveRules]);
 
   // ---- background save helper
   const save = async (fn, revert) => {
@@ -217,12 +228,12 @@ export default function App() {
   const execute = async () => {
     setBusy(true);
     try {
-      const res = await call('executeScenario', { scenarioId: selected.id });
+      const res = await call('executeScenario', { scenarioId: selected.id, goal });
       await load();
       setSelectedId('root');
       const failed = res.failed != null ? res.failed : res.results.filter((r) => !r.ok).length;
       if (res.nothingToChange) notify('info', 'Nothing to change: the work orders already match this plan.');
-      else notify(failed ? 'warning' : 'success', `Applied "${res.scenario}" in Jira: ${resultText(res)}${failed ? `, ${failed} failed` : ''}. Late jobs ${res.metrics.before.late} → ${res.metrics.after.late}.`, 10000);
+      else notify(failed ? 'warning' : 'success', `Applied "${res.scenario}"${res.goal ? ` (${goalWord(res.goal)})` : ''} in Jira: ${resultText(res)}${failed ? `, ${failed} failed` : ''}. Late jobs ${res.metrics.before.late} → ${res.metrics.after.late}.`, 10000);
     } catch (e) { notify('error', e.message, 0); } finally { setBusy(false); }
   };
 
@@ -252,6 +263,7 @@ export default function App() {
   };
 
   const planRules = plan ? plan.rules : [];
+  const evidence = evidenceOf(decision.comparison, decision.ms, plan);
   const outIds = planRules.filter((r) => r.type === 'techOut').map((r) => r.techId);
   const panelPerson = panelTech && dataset.technicians.find((t) => t.id === panelTech);
 
@@ -302,7 +314,8 @@ export default function App() {
       {tab === 'plan' && plan && (
         <>
           <EmergencyBar dataset={dataset} todayRules={root.rules} onTry={applyToday} onClear={() => applyToday([])} />
-          <Hero plan={plan} solveMs={selected.solveMs} onStress={openStress} outNames={dataset.technicians.filter((t) => outIds.includes(t.id)).map((t) => t.name)} action={<ExecuteBar plan={plan} technicians={dataset.technicians} onExecute={execute} onSetup={() => { setTab('setup'); window.scrollTo(0, 0); }} busy={busy} />} />
+          <Hero plan={plan} evidence={evidence} goalLabel={goalWord(goal)} solveMs={decision.ms} onStress={openStress} action={<ExecuteBar plan={plan} technicians={dataset.technicians} goal={goalWord(goal)} evidence={evidence} onExecute={execute} onSetup={() => { setTab('setup'); window.scrollTo(0, 0); }} busy={busy} />} />
+          <DecisionPanel decision={decision} goal={goal} onPick={(g) => setGoalPick({ goal: g, key: decision.key })} />
           <div className="section-head">
             <h3>Team today</h3>
             <span className="muted">Click a person to set when they're in, where they can go, and a job limit. The plan updates instantly.</span>
@@ -366,7 +379,7 @@ export default function App() {
           baseRules={selected.id === 'root' ? root.rules : []}
           locations={locations}
           now={now}
-          solveRules={(r) => solveRules(selected.id === 'root' ? r : [...effectiveRules(nodes, selected.id), ...r])}
+          solveRules={(r) => goalSolver(selected.id === 'root' ? r : [...effectiveRules(nodes, selected.id), ...r])}
           currentPlan={plan}
           history={dataset.history}
           teamContext={server.teamContext}

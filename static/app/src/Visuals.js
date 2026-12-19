@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { fmtTime } from './api';
 import { OptionsInfo } from './Info';
+import { VerifiedText, fmtMs } from './DecisionPanel';
 
 const HOUR = 3600 * 1000;
 const initials = (name) => name.split(/\s+/).map((p) => p[0]).join('').slice(0, 2).toUpperCase();
@@ -17,18 +18,30 @@ export function Logo() {
   );
 }
 
-/** One-sentence summary + the before -> after numbers. */
-export function Hero({ plan, outNames, action, solveMs, onStress }) {
+/** The sentence that names the problem: who is out, which machines failed. Empty when nothing is wrong. */
+export function problemSentence(rules) {
+  const out = rules.filter((r) => r.type === 'techOut').length;
+  const down = rules.filter((r) => r.type === 'machineDown').length;
+  const parts = [];
+  if (out) parts.push(`${out} technician${out === 1 ? ' is' : 's are'} out`);
+  if (down) parts.push(`${down} machine${down === 1 ? ' has' : 's have'} failed`);
+  return parts.length ? `${parts.join(' and ')}.` : '';
+}
+
+/** The decision brief: the problem, the plan found, the key numbers, the evidence and Execute. */
+export function Hero({ plan, outNames, action, evidence, goalLabel, solveMs, onStress }) {
   const { before, after } = plan.metrics;
   const moves = plan.moves.length;
-  let headline;
-  if (before.late > 0 && after.late === 0) headline = `Every job back on time with ${moves} change${moves === 1 ? '' : 's'}.`;
-  else if (after.late < before.late) headline = `Late jobs cut from ${before.late} to ${after.late} with ${moves} change${moves === 1 ? '' : 's'}.`;
-  else if (moves === 0) headline = 'On track. No changes needed.';
-  else headline = `${moves} change${moves === 1 ? '' : 's'} to balance the day; ${after.late} job${after.late === 1 ? '' : 's'} can't make the SLA.`;
+  const problem = problemSentence(plan.rules || []);
+  const n = `${moves} change${moves === 1 ? '' : 's'}`;
+  let answer;
+  if (before.late > 0 && after.late === 0) answer = `Dispatch found a plan that gets every job back on time with ${n}.`;
+  else if (after.late < before.late) answer = `Dispatch found a plan that cuts late jobs from ${before.late} to ${after.late} with ${n}.`;
+  else if (moves === 0) answer = 'On track. No changes needed.';
+  else answer = `Dispatch found a plan with ${n}. ${after.late} job${after.late === 1 ? '' : 's'} can't make the SLA.`;
   const context = [
-    outNames.length ? `${outNames.join(', ')} out` : null,
-    plan.scenario && plan.scenario.id !== 'root' ? `what-if: ${plan.scenario.label}` : null,
+    plan.scenario && plan.scenario.id !== 'root' ? `what-if: ${plan.scenario.label}` : 'Today',
+    goalLabel ? `plan: ${goalLabel}` : null,
   ].filter(Boolean).join(' · ');
 
   const stat = (label, b, a) => (
@@ -44,22 +57,21 @@ export function Hero({ plan, outNames, action, solveMs, onStress }) {
   return (
     <div className="hero">
       <div className="hero-text">
-        <div className="hero-kicker">{context || 'Today'}</div>
-        <div className="hero-headline">{headline}</div>
+        <div className="hero-kicker">{context}</div>
+        <h1 className="hero-headline">{problem && <span className="hero-problem">{problem} </span>}{answer}</h1>
         <div className="muted">Every rule respected: availability, certifications, site limits and job caps.</div>
-        <ProofChip stats={plan.stats} solveMs={solveMs} onStress={onStress} />
+        <ProofChip evidence={evidence} solveMs={solveMs} onStress={onStress} />
         {action}
       </div>
       <div className="hero-stats">
         {stat('Late jobs', before.late, after.late)}
         {stat('Critical late', before.criticalLate, after.criticalLate)}
         {stat('Uncovered', before.unassigned, after.unassigned)}
-        <div className="stat"><div className="stat-label">Jobs moved</div><div className="stat-value">{after.moved}</div></div>
+        <div className="stat"><div className="stat-label">Tickets change</div><div className="stat-value">{after.moved}</div></div>
       </div>
     </div>
   );
 }
-
 /** Technician cards: status chips, day load, Teamwork Graph context. Click opens the person panel. */
 export function TeamCards({ technicians, plan, teamContext, rules, chipsFor, onOpen }) {
   const loads = Object.fromEntries(plan.techLoads.map((l) => [l.techId, l]));
@@ -192,22 +204,17 @@ export function Timeline({ plan, technicians, outIds, onOpen }) {
   );
 }
 
-const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
-
-/** Small "engine proof" chip in the hero: real numbers from the solver result. Shows only what exists. */
-function ProofChip({ stats, solveMs, onStress }) {
-  const s = stats && typeof stats === 'object' ? stats : {};
-  const bits = [];
-  if (isNum(s.optionsChecked)) bits.push(<span key="o"><b>{s.optionsChecked.toLocaleString('en-US')}</b> options checked<OptionsInfo /></span>);
-  if (isNum(s.people) && isNum(s.jobs)) bits.push(<span key="p"><b>{s.people}</b> people, <b>{s.jobs}</b> jobs</span>);
-  if (isNum(solveMs)) bits.push(<span key="t">solved in <b>{solveMs < 10 ? solveMs.toFixed(1) : Math.round(solveMs)} ms</b></span>);
-  if (!bits.length && !onStress) return null;
+/** Small evidence chip in the decision brief: real numbers from the engine, measured in this browser. */
+function ProofChip({ evidence, solveMs, onStress }) {
+  if (!evidence && !onStress) return null;
   return (
     <div className="proof-chip">
-      {bits.length > 0 && (
-        <span className="proof-chip-main" title="Real numbers from the solver, measured in this browser. Plain code: same input, same plan.">
-          <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2h10v3H3zM3 7h10v3H3zM3 12h10v2H3z" fill="currentColor" /></svg>
-          {bits.map((b, i) => <React.Fragment key={b.key}>{i > 0 && <i className="sep" aria-hidden="true">·</i>}{b}</React.Fragment>)}
+      {evidence && (
+        <span className="proof-chip-main">
+          <span><b>{evidence.total.toLocaleString('en-US')}</b> options checked<OptionsInfo /></span>
+          <i className="sep" aria-hidden="true">·</i>
+          <VerifiedText ev={evidence} compact />
+          {typeof solveMs === 'number' && <><i className="sep" aria-hidden="true">·</i><span>solved in <b>{fmtMs(solveMs)}</b></span></>}
         </span>
       )}
       {onStress && <button type="button" className="link" onClick={onStress}>Stress test every failure →</button>}

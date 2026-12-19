@@ -2,8 +2,9 @@
  * Client-side model: runs the same deterministic engine as the server, in the browser,
  * so every change re-plans instantly. The server stores rules and executes plans.
  */
-import { solve } from './engine/solver';
-import { describeRule, PERSON_RULES } from './engine/rules';
+import { solve, eligibility } from './engine/solver';
+import { compareGoals } from './engine/decide';
+import { describeRule, PERSON_RULES, applyRules } from './engine/rules';
 
 export { describeRule, PERSON_RULES };
 
@@ -25,13 +26,64 @@ export function depthOf(nodes, id) {
 }
 
 /** Memoizing solver: same rules + same data + same "now" => reuse the result. */
-export function makeSolver(dataset, now) {
+export function makeSolver(dataset, now, goal) {
   const cache = new Map();
   return (rules) => {
     const key = JSON.stringify(rules);
-    if (!cache.has(key)) cache.set(key, solve(dataset, rules, now));
+    if (!cache.has(key)) cache.set(key, solve(dataset, rules, now, goal ? { goal } : {}));
     return cache.get(key);
   };
+}
+
+/**
+ * Memoizing comparer: the four goals solved in one shared search, cached per rule set (same data, same
+ * 
+ow), so switching between the choices on the Plan tab is instant. ms is the real time of the
+ * first solve in this browser (measured with performance.now()).
+ */
+export function makeComparer(dataset, now) {
+  const cache = new Map();
+  return (rules) => {
+    const key = JSON.stringify(rules);
+    if (!cache.has(key)) {
+      const t0 = performance.now();
+      const comparison = compareGoals(dataset, rules, now);
+      cache.set(key, { key, comparison, ms: performance.now() - t0 });
+    }
+    return cache.get(key);
+  };
+}
+
+/** Plain words for each goal. The engine's own label and one-line text are kept as they are. */
+export const GOAL_WORDS = {
+  balanced: 'Best overall',
+  'fewest-changes': 'Fewest changes',
+  'least-overtime': 'Least overtime',
+  'best-match': 'Best match to experience',
+};
+export const goalWord = (id) => GOAL_WORDS[id] || id;
+
+/**
+ * How many technicians could legally take a job under these rules (available, certified, allowed on site).
+ * Returns a function job -> number, using the engine's own eligibility check.
+ */
+export function makeEligibleCounter(dataset, rules, now) {
+  const { techs } = applyRules(dataset, rules, now);
+  return (job) => techs.filter((t) => eligibility({ machineType: job.machineType, location: job.location }, t).ok).length;
+}
+
+/**
+ * What the engine says about its own check of a plan, in one place (used by the strip, the hero and the dialog).
+ * kind: 'verified' | 'repair' | 'toobig' | 'off' | 'none'
+ */
+export function certificateOf(stats) {
+  const c = stats && stats.certificate;
+  if (c && c.verified) return { kind: 'verified', checks: c.checked };
+  if (c) return { kind: 'none', checks: c.checked };
+  const why = stats && stats.certificateSkipped;
+  if (why === 'repair mode') return { kind: 'repair' };
+  if (why === 'site too big') return { kind: 'toobig' };
+  return { kind: why ? 'off' : 'none' };
 }
 
 /** Summarize one person's rules into a simple editable form. */
