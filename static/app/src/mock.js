@@ -72,7 +72,7 @@ function mockExecute(scenarioId, goalId) {
   }
   const reassigned = results.filter((r) => r.assigned).length;
   const commentedOnly = results.length - reassigned;
-  lastExecution = { at: new Date().toISOString(), scenario: node.label, goal, optionsChecked, certificate, lateBefore: plan.metrics.before.late, lateAfter: plan.metrics.after.late, changed: results.length, reassigned, commentedOnly, failed: 0, undoable: changes.length > 0, changes };
+  lastExecution = { at: new Date().toISOString(), scenario: node.label, goal, goalLabel: getGoal(goal).label, optionsChecked, certificate, lateBefore: plan.metrics.before.late, lateAfter: plan.metrics.after.late, changed: results.length, reassigned, commentedOnly, failed: 0, undoable: changes.length > 0, changes };
   nodes = [{ id: 'root', parentId: null, label: 'Today', rules: rules.filter((r) => r.type !== 'machineDown'), createdBy: 'system' }];
   return { scenario: node.label, goal, optionsChecked, certificate, metrics: plan.metrics, results, changed: results.length, reassigned, commentedOnly, failed: 0 };
 }

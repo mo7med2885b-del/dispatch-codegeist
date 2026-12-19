@@ -295,8 +295,9 @@ export default function App() {
         <div className="banner info subtle-banner row">
           <span>
             {server.lastExecution.undoneAt ? 'Undone: ' : 'Last applied: '}
-            <strong>{server.lastExecution.scenario}</strong>, {fmtDay(server.lastExecution.undoneAt || server.lastExecution.at)}.
+            <strong>{server.lastExecution.scenario}</strong>{server.lastExecution.goal ? ` (${goalWord(server.lastExecution.goal)})` : ''}, {fmtDay(server.lastExecution.undoneAt || server.lastExecution.at)}.
             {!server.lastExecution.undoneAt && ` Late jobs ${server.lastExecution.lateBefore} → ${server.lastExecution.lateAfter}, ${resultText(server.lastExecution)}.`}
+            {!server.lastExecution.undoneAt && typeof server.lastExecution.optionsChecked === 'number' && ` ${server.lastExecution.optionsChecked.toLocaleString('en-US')} options checked${server.lastExecution.certificate ? ', verified: no single move or swap makes it better' : ''}.`}
           </span>
           <div className="spacer" />
           {server.lastExecution.undoable && (confirmUndo ? (
