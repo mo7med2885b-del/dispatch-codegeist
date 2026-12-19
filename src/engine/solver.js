@@ -32,6 +32,9 @@ const CRIT_RANK = { critical: 3, high: 2, normal: 1 };
 const TRAVEL_HOURS = 0.5; // moving between buildings costs time
 
 // Cost weights: a late critical job is far worse than anything else.
+// `moved` is 50 (it was 12): the best experience match is worth at most 25 x 2 = 50, so a job
+// changes owner only to fix lateness or overtime, or for a very strong history match, not for
+// a small experience gain. With 12, a re-plan moved 35 jobs on the baseline day; with 50 it moves 15.
 const W = {
   unassigned: 5000,
   unassignedCritical: 3000,
@@ -40,7 +43,7 @@ const W = {
   latenessPerHour: 20,
   overtimePerHour: 40,
   experience: 25, // reward for a good history match (score is about -1..1)
-  moved: 12, // stability: do not churn jobs without a reason
+  moved: 50, // stability: a job changes owner only to fix lateness or overtime, not for a small experience gain (experience is worth at most 25 x 2)
   loadPerHour: 1, // gentle workload balancing
 };
 

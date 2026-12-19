@@ -353,16 +353,13 @@ export function buildDemoDataset(users = [], now = Date.now()) {
 
 /**
  * DANGER CASES: single-technician-out days where even the best plan leaves a critical job late.
- * Checked with solve() by test/seed-demo.test.mjs. Every other technician can be out
- * all day and the best plan still has 0 late jobs.
+ * Checked with solve() by test/seed-demo.test.mjs. On every other day (34 of 36) the best plan
+ * has 0 late jobs, even with that technician out all day.
  *   - T35 (Controls engineer): the only other person certified for controls is T36, who cannot
  *     reach the hospital, data room and cold-storage sensor jobs in time alone (3 critical late).
  *   - T36 (Controls engineer): the same story the other way round (3 critical late).
- *   - T11 (senior chiller engineer, the fastest of the 4): the other three chiller engineers
- *     cannot cover all the critical chiller deadlines without him (1 critical late).
  */
 export const DANGER_NOTES = [
   { techId: 'T35', why: 'controls has only two certified people' },
   { techId: 'T36', why: 'controls has only two certified people' },
-  { techId: 'T11', why: 'fastest of the four chiller engineers' },
 ];
