@@ -63,7 +63,7 @@ const TRAVEL_HOURS = 0.5; // moving between sites costs time
 // `moved` is 50 (it was 12): the best experience match is worth at most 25 x 2 = 50, so a job
 // changes owner only to fix lateness or overtime, or for a very strong history match, not for
 // a small experience gain. With 12, a re-plan moved 35 jobs on the baseline day; with 50 it moves 15.
-const W = {
+const BASE_WEIGHTS = {
   unassigned: 5000,
   unassignedCritical: 3000,
   late: 1000,
@@ -74,6 +74,36 @@ const W = {
   moved: 50, // stability: a job changes owner only to fix lateness or overtime, not for a small experience gain (experience is worth at most 25 x 2)
   loadPerHour: 1, // gentle workload balancing
 };
+
+/**
+ * Goals: what the manager cares about most. A goal only changes the SOFT weights (moved,
+ * overtimePerHour, loadPerHour, experience). The weights for late and unassigned jobs are the same
+ * in every goal, so every goal still puts on-time first, and the hard rules never change.
+ * Each goal has its own copy of the weights, and solve() reads them per call (nothing global is
+ * changed), so two solves with different goals can run one after the other or in parallel safely.
+ * Plans for the default goal ('balanced') are exactly the plans of the engine without goals.
+ */
+const makeGoal = (id, label, short, changes = {}) =>
+  Object.freeze({ id, label, short, weights: Object.freeze({ ...BASE_WEIGHTS, ...changes }) });
+
+export const GOALS = Object.freeze([
+  makeGoal('balanced', 'Balanced', 'A good mix: on time first, then few changes, little overtime, right people'),
+  makeGoal('fewest-changes', 'Fewest changes', 'Touch as few tickets as possible', { moved: BASE_WEIGHTS.moved * 4 }),
+  makeGoal('least-overtime', 'Least overtime', 'Keep everyone close to their normal shift', {
+    overtimePerHour: BASE_WEIGHTS.overtimePerHour * 4,
+    loadPerHour: BASE_WEIGHTS.loadPerHour * 2,
+  }),
+  makeGoal('best-match', 'Best match', 'Give each job to the person with the most experience on that machine', {
+    experience: BASE_WEIGHTS.experience * 4,
+  }),
+]);
+
+export const DEFAULT_GOAL = 'balanced';
+
+/** The goal with this id; an unknown or missing id gives the default ('balanced'). */
+export function getGoal(id) {
+  return GOALS.find((g) => g.id === id) || GOALS[0];
+}
 
 const MIN_GAIN = 1e-6; // a change must lower the cost by more than this to count as better
 const TIE = 1e-9; // costs closer than this are a tie (the earlier technician id wins)
@@ -135,7 +165,7 @@ function removeJob(list, ji) {
  * (which is already in work order, so a sorted list of indexes = the order they are worked).
  */
 function makePricer(ctx) {
-  const { techs, jobs, now, scores, machineById } = ctx;
+  const { techs, jobs, now, scores, machineById, W } = ctx;
   const expCache = techs.map(() => new Map());
   /** Experience of technician `ti` on the machine of job `ji` (cached). */
   const expOf = (ti, ji) => {
@@ -220,7 +250,7 @@ function makePricer(ctx) {
 }
 
 /** Cost of a job nobody will do. */
-const unassignedCost = (job) => W.unassigned + (job.criticality === 'critical' ? W.unassignedCritical : 0);
+const unassignedCost = (job, W) => W.unassigned + (job.criticality === 'critical' ? W.unassignedCritical : 0);
 
 /** Late / critical-late / unassigned / moved counts for a plan (`owner` = tech index per job, -1 = none). */
 function metricsOf(ctx, out, owner) {
@@ -250,7 +280,7 @@ function metricsOf(ctx, out, owner) {
  * @param {Object} dataset { technicians, machines, workOrders, history }
  * @param {Array} rules what-if rules (see rules.js)
  * @param {number} now epoch ms (pass it in so results are reproducible)
- * @param {Object} opts optional { mode: 'auto' | 'exact' | 'repair' } (default 'auto')
+ * @param {Object} opts optional { goal: 'balanced' | 'fewest-changes' | 'least-overtime' | 'best-match', verify: true | false, onPrice: fn (test hook), mode: 'auto' | 'exact' | 'repair' } (default 'auto')
  */
 export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
   const scores = buildHistoryScores(dataset.history);
@@ -261,7 +291,9 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
     .sort((a, b) => (a.id < b.id ? -1 : 1))
     .map((t) => ({ ...t, startAt: Math.max(now, t.availableFrom || now) + (t.outsideHours || 0) * HOUR }));
   const jobs = applied.jobs.slice().sort(jobOrder);
-  const ctx = { techs, jobs, machineById, now, scores };
+  const goal = getGoal(opts && opts.goal);
+  const W = goal.weights; // this call's weights (never shared between calls)
+  const ctx = { techs, jobs, machineById, now, scores, W };
   const T = techs.length;
   const J = jobs.length;
   const { price, side } = makePricer(ctx);
@@ -285,7 +317,7 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
     eligiblePairs += list.length;
     el.push(list);
   }
-  const unCost = jobs.map(unassignedCost);
+  const unCost = jobs.map((job) => unassignedCost(job, W));
 
   // ---- Which search to run.
   const asked = opts && opts.mode ? opts.mode : 'auto';
@@ -685,6 +717,20 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
   for (let ji = 0; ji < J; ji++) if (owner[ji] < 0) planCost += unCost[ji];
   const fmt = (ms) => new Date(ms).toISOString();
 
+  // ---- The same plan, and the "keep as is" plan, priced with the BALANCED weights. Goals use different
+  // weights, so this is the fair yardstick to compare plans from different goals.
+  const fair = makePricer({ ...ctx, W: GOALS[0].weights });
+  let planCostBalanced = 0;
+  for (let ti = 0; ti < T; ti++) planCostBalanced += fair.price(ti, lists[ti]);
+  for (let ji = 0; ji < J; ji++) if (owner[ji] < 0) planCostBalanced += unassignedCost(jobs[ji], GOALS[0].weights);
+  let keepAsIsCost = 0;
+  const coveredBefore = new Uint8Array(J);
+  for (let ti = 0; ti < T; ti++) {
+    keepAsIsCost += fair.price(ti, beforeLists[ti]);
+    for (const ji of beforeLists[ti]) coveredBefore[ji] = 1;
+  }
+  for (let ji = 0; ji < J; ji++) if (!coveredBefore[ji]) keepAsIsCost += unassignedCost(jobs[ji], GOALS[0].weights);
+
   // ---- Explain every job: why this person, and the next-best options.
   const outJobs = jobs.map((job, ji) => {
     const machine = machineById[job.machineId];
@@ -780,6 +826,6 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
     techLoads: techs.map((t, ti) => ({ techId: t.id, name: t.name, available: t.available, ...afterOut.load[ti] })),
     flags,
     // Counted inside the engine, no clock: the same input always gives the same numbers.
-    stats: { optionsChecked: options.placements + options.moves + options.swaps + options.explained, options, rounds, mode, people: T, jobs: J, eligiblePairs, planCost: Math.round(planCost * 100) / 100, certificate, certificateSkipped },
+    stats: { optionsChecked: options.placements + options.moves + options.swaps + options.explained, options, rounds, mode, people: T, jobs: J, eligiblePairs, planCost: Math.round(planCost * 100) / 100, planCostBalanced: Math.round(planCostBalanced * 100) / 100, keepAsIsCost: Math.round(keepAsIsCost * 100) / 100, goal: goal.id, certificate, certificateSkipped },
   };
 }
