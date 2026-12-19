@@ -10,6 +10,19 @@
  *     move as few jobs as possible > balanced workload.
  *
  * Same input (including `now`) always gives the same output. Ties break by id.
+ *
+ * How it stays fast: the cost of a plan is the SUM of one cost per technician (each
+ * technician's day is simulated from their own sorted job list) plus a penalty for every
+ * job nobody does. So moving a job, or swapping two jobs, only needs to re-price the
+ * (one or two) technicians that were touched, never the whole plan.
+ *
+ * Two search modes (same cost function, same hard rules):
+ *   - 'exact'  : greedy start from nothing, then try every single move and every swap
+ *                until nothing improves. Used for small and medium problems.
+ *   - 'repair' : start from today's owners (when they are still allowed to do the job),
+ *                place only the uncovered jobs greedily, then improve only the jobs of
+ *                technicians who have late jobs, with a limited set of swap partners.
+ *                Used for big problems (hundreds of people).
  */
 import { buildHistoryScores, experienceFor } from './history.js';
 import { applyRules } from './rules.js';
@@ -31,6 +44,19 @@ const W = {
   loadPerHour: 1, // gentle workload balancing
 };
 
+const MIN_GAIN = 1e-6; // a change must lower the cost by more than this to count as better
+const TIE = 1e-9; // costs closer than this are a tie (the earlier technician id wins)
+const MAX_ROUNDS = 25; // safety limit for the local search
+const SWAP_PARTNERS = 15; // repair mode: how many other technicians to try swaps with, per job
+
+/**
+ * Auto mode picks 'repair' when the problem has at least this many open jobs.
+ * Measured with test/perf.mjs: the exact search needs about 1 to 1.5 s for 1000 jobs
+ * (300 people) and grows roughly with the square of the job count (7 s for 2000 jobs),
+ * so from 1200 jobs on the repair search is used.
+ */
+export const REPAIR_FROM_JOBS = 1200;
+
 /** Order jobs are worked in: critical first, then earliest SLA, then id. */
 function jobOrder(a, b) {
   return (
@@ -48,80 +74,137 @@ export function eligibility(job, tech) {
   return { ok: true };
 }
 
-/**
- * Simulate every technician's day for a given assignment and price it.
- * @param {Object} assign jobId -> techId | null
- */
-function evaluate(ctx, assign) {
-  const { jobs, techById, now, scores, machineById } = ctx;
-  const perTech = {};
-  for (const t of ctx.techs) perTech[t.id] = [];
-  const unassigned = [];
-  for (const job of jobs) {
-    const tid = assign[job.id];
-    if (tid && perTech[tid]) perTech[tid].push(job);
-    else unassigned.push(job);
+/** Insert job index `ji` into a sorted list of job indexes (returns a new list). */
+function addJob(list, ji) {
+  const out = list.slice();
+  let i = out.length;
+  out.push(ji);
+  while (i > 0 && out[i - 1] > ji) {
+    out[i] = out[i - 1];
+    i--;
   }
+  out[i] = ji;
+  return out;
+}
 
-  let cost = 0;
-  const timing = {};
-  const techLoad = {};
-  for (const t of ctx.techs) {
-    const list = perTech[t.id].slice().sort(jobOrder);
+/** Remove job index `ji` from a list of job indexes (returns a new list). */
+function removeJob(list, ji) {
+  return list.filter((x) => x !== ji);
+}
+
+/**
+ * Build the pricing function. Jobs are referred to by their index in `ctx.jobs`
+ * (which is already in work order, so a sorted list of indexes = the order they are worked).
+ */
+function makePricer(ctx) {
+  const { techs, jobs, now, scores, machineById } = ctx;
+  const expCache = techs.map(() => new Map());
+  /** Experience of technician `ti` on the machine of job `ji` (cached). */
+  const expOf = (ti, ji) => {
+    const cache = expCache[ti];
+    const mid = jobs[ji].machineId;
+    let e = cache.get(mid);
+    if (!e) {
+      e = experienceFor(scores, techs[ti].id, machineById[mid]);
+      cache.set(mid, e);
+    }
+    return e;
+  };
+
+  // Side results of the last price() call (so price() can return just a number).
+  const side = { late: 0, probeFinish: 0, probeLate: false, probeCount: 0 };
+
+  /**
+   * Simulate one technician's day for the given sorted job list and return its cost.
+   * @param {number} ti technician index
+   * @param {number[]} list job indexes, sorted
+   * @param {number} probe optional job index whose finish time/late flag to report in `side`
+   * @param {Object} out optional collector: fills out.timing[ji] and out.load[ti]
+   */
+  function price(ti, list, probe = -1, out = null) {
+    const t = techs[ti];
+    let cost = 0;
     if (t.maxJobs != null && list.length > t.maxJobs) cost += 100000 * (list.length - t.maxJobs); // hard cap
     // Start when the person arrives, after work they already have elsewhere (Teamwork Graph context).
-    let time = Math.max(now, t.availableFrom || now) + (t.outsideHours || 0) * HOUR;
+    let time = t.startAt;
     let loc = t.location;
-    const locations = new Set();
-    for (const job of list) {
-      const exp = experienceFor(scores, t.id, machineById[job.machineId]);
+    let lateCount = 0;
+    const locations = out ? new Set() : null;
+    for (let k = 0; k < list.length; k++) {
+      const ji = list[k];
+      const job = jobs[ji];
+      const exp = expOf(ti, ji);
       const travel = loc && loc !== job.location ? TRAVEL_HOURS : 0;
       const dur = job.estHours * exp.speedRatio;
       const start = time + travel * HOUR;
       const finish = start + dur * HOUR;
       time = finish;
       loc = job.location;
-      locations.add(job.location);
       // Hard rule: a job must finish before the person leaves. Beyond that it won't get done.
       const pastLeave = t.leavesAt != null && finish > t.leavesAt;
       if (pastLeave) cost += W.unassigned + 1000;
       const late = finish > job.dueAt || pastLeave;
-      timing[job.id] = { techId: t.id, start, finish, late, exp, pastLeave };
       if (late) {
+        lateCount++;
         cost += W.late + (job.criticality === 'critical' ? W.lateCritical : 0);
         cost += ((finish - job.dueAt) / HOUR) * W.latenessPerHour;
       }
       cost -= exp.score * W.experience;
       if (job.currentTechId && job.currentTechId !== t.id) cost += W.moved;
+      if (ji === probe) {
+        side.probeFinish = finish;
+        side.probeLate = late;
+        side.probeCount = exp.count;
+      }
+      if (out) {
+        locations.add(job.location);
+        out.timing[ji] = { techId: t.id, start, finish, late, exp, pastLeave };
+      }
     }
     const hours = (time - now) / HOUR;
     const shiftEnd = t.leavesAt != null ? (t.leavesAt - now) / HOUR : t.shiftHours;
     const overtime = Math.max(0, hours - Math.min(t.shiftHours, shiftEnd));
     cost += overtime * W.overtimePerHour + hours * W.loadPerHour;
-    techLoad[t.id] = { jobs: list.length, hours: Math.round(hours * 10) / 10, overtime: Math.round(overtime * 10) / 10, locations: locations.size, outsideHours: t.outsideHours || 0 };
+    side.late = lateCount;
+    if (out) {
+      out.load[ti] = {
+        jobs: list.length,
+        hours: Math.round(hours * 10) / 10,
+        overtime: Math.round(overtime * 10) / 10,
+        locations: locations.size,
+        outsideHours: t.outsideHours || 0,
+      };
+    }
+    return cost;
   }
-  for (const job of unassigned) {
-    cost += W.unassigned + (job.criticality === 'critical' ? W.unassignedCritical : 0);
-  }
-  return { cost, timing, techLoad, unassigned: unassigned.map((j) => j.id) };
+
+  return { price, side };
 }
 
-/** Count late / critical-late / unassigned for a plan. */
-function metricsOf(ctx, ev, assign) {
+/** Cost of a job nobody will do. */
+const unassignedCost = (job) => W.unassigned + (job.criticality === 'critical' ? W.unassignedCritical : 0);
+
+/** Late / critical-late / unassigned / moved counts for a plan (`owner` = tech index per job, -1 = none). */
+function metricsOf(ctx, out, owner) {
   let late = 0;
   let criticalLate = 0;
   let moved = 0;
-  for (const job of ctx.jobs) {
-    const t = ev.timing[job.id];
+  let unassigned = 0;
+  ctx.jobs.forEach((job, ji) => {
+    const t = out.timing[ji];
+    if (!t) unassigned++;
     const isLate = !t || t.late; // an unassigned job will not be done in time
     if (isLate) {
       late++;
       if (job.criticality === 'critical') criticalLate++;
     }
-    if (assign && job.currentTechId !== (assign[job.id] || null)) moved++;
-  }
-  const overtimeHours = Object.values(ev.techLoad).reduce((a, l) => a + l.overtime, 0);
-  return { late, criticalLate, unassigned: ev.unassigned.length, moved, overtimeHours: Math.round(overtimeHours * 10) / 10 };
+    if (owner) {
+      const to = owner[ji] >= 0 ? ctx.techs[owner[ji]].id : null;
+      if (job.currentTechId !== to) moved++;
+    }
+  });
+  const overtimeHours = out.load.reduce((a, l) => a + l.overtime, 0);
+  return { late, criticalLate, unassigned, moved, overtimeHours: Math.round(overtimeHours * 10) / 10 };
 }
 
 /**
@@ -129,82 +212,277 @@ function metricsOf(ctx, ev, assign) {
  * @param {Object} dataset { technicians, machines, workOrders, history }
  * @param {Array} rules what-if rules (see rules.js)
  * @param {number} now epoch ms (pass it in so results are reproducible)
+ * @param {Object} opts optional { mode: 'auto' | 'exact' | 'repair' } (default 'auto')
  */
-export function solve(dataset, rules = [], now = Date.now()) {
+export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
   const scores = buildHistoryScores(dataset.history);
-  const { techs, jobs, machines } = applyRules(dataset, rules, now);
-  const techById = Object.fromEntries(techs.map((t) => [t.id, t]));
-  const machineById = Object.fromEntries(machines.map((m) => [m.id, m]));
-  const ctx = { techs: techs.slice().sort((a, b) => (a.id < b.id ? -1 : 1)), jobs: jobs.slice().sort(jobOrder), techById, machineById, now, scores };
+  const applied = applyRules(dataset, rules, now);
+  const machineById = Object.fromEntries(applied.machines.map((m) => [m.id, m]));
+  const techs = applied.techs
+    .slice()
+    .sort((a, b) => (a.id < b.id ? -1 : 1))
+    .map((t) => ({ ...t, startAt: Math.max(now, t.availableFrom || now) + (t.outsideHours || 0) * HOUR }));
+  const jobs = applied.jobs.slice().sort(jobOrder);
+  const ctx = { techs, jobs, machineById, now, scores };
+  const T = techs.length;
+  const J = jobs.length;
+  const { price, side } = makePricer(ctx);
+
+  // ---- Who may do which job (hard rules), computed once.
+  const techIndex = new Map(techs.map((t, i) => [t.id, i]));
+  const certSets = techs.map((t) => new Set(t.certs));
+  const avoidSets = techs.map((t) => new Set(t.avoidLocations));
+  const elig = new Uint8Array(J * T); // elig[ji * T + ti] = 1 when allowed
+  const el = []; // el[ji] = technician indexes allowed for the job, in id order
+  let eligiblePairs = 0;
+  for (let ji = 0; ji < J; ji++) {
+    const job = jobs[ji];
+    const list = [];
+    for (let ti = 0; ti < T; ti++) {
+      if (techs[ti].available && certSets[ti].has(job.machineType) && !avoidSets[ti].has(job.location)) {
+        elig[ji * T + ti] = 1;
+        list.push(ti);
+      }
+    }
+    eligiblePairs += list.length;
+    el.push(list);
+  }
+  const unCost = jobs.map(unassignedCost);
+
+  // ---- Which search to run.
+  const asked = opts && opts.mode ? opts.mode : 'auto';
+  const mode = asked === 'exact' || asked === 'repair' ? asked : J >= REPAIR_FROM_JOBS ? 'repair' : 'exact';
 
   // ---- "Before": the current assignment, with unavailable people's jobs left uncovered.
-  const before = {};
-  for (const job of ctx.jobs) {
-    const t = techById[job.currentTechId];
-    before[job.id] = t && t.available ? t.id : null;
+  const curIdx = jobs.map((j) => (techIndex.has(j.currentTechId) ? techIndex.get(j.currentTechId) : -1));
+  const beforeLists = techs.map(() => []);
+  for (let ji = 0; ji < J; ji++) {
+    const ti = curIdx[ji];
+    if (ti >= 0 && techs[ti].available) beforeLists[ti].push(ji);
   }
-  const beforeEv = evaluate(ctx, before);
+  const beforeOut = { timing: new Array(J), load: new Array(T) };
+  for (let ti = 0; ti < T; ti++) price(ti, beforeLists[ti], -1, beforeOut);
 
-  // ---- Greedy start: jobs in priority order, each to the cheapest eligible person.
-  const assign = {};
-  // Jobs each technician holds right now, so a job cap (hard rule) is never exceeded.
-  const taken = Object.fromEntries(ctx.techs.map((t) => [t.id, 0]));
-  const hasRoom = (t) => t.maxJobs == null || taken[t.id] < t.maxJobs;
-  for (const job of ctx.jobs) {
-    let best = null;
-    for (const t of ctx.techs) {
-      if (!eligibility(job, t).ok || !hasRoom(t)) continue;
-      assign[job.id] = t.id;
-      const c = evaluate(ctx, assign).cost;
-      if (!best || c < best.c) best = { id: t.id, c };
+  // ---- Plan state: each technician's sorted job list, its cost, and how many jobs are late.
+  const lists = techs.map(() => []);
+  const cost = new Float64Array(T);
+  const lateOf = new Int32Array(T);
+  const owner = new Int32Array(J).fill(-1);
+  for (let ti = 0; ti < T; ti++) {
+    cost[ti] = price(ti, lists[ti]);
+    lateOf[ti] = side.late;
+  }
+  let optionsChecked = 0;
+  let rounds = 0;
+  const hasRoom = (ti) => techs[ti].maxJobs == null || lists[ti].length < techs[ti].maxJobs;
+
+  // The last move/swap that was priced, kept so that accepting it needs no re-pricing.
+  const pending = { a: -1, la: null, ca: 0, lateA: 0, b: -1, lb: null, cb: 0, lateB: 0 };
+
+  /** Price "job ji goes to technician ti". Returns the change in total plan cost. */
+  function priceMove(ji, ti) {
+    optionsChecked++;
+    const from = owner[ji];
+    pending.b = ti;
+    pending.lb = addJob(lists[ti], ji);
+    pending.cb = price(ti, pending.lb);
+    pending.lateB = side.late;
+    if (from >= 0) {
+      pending.a = from;
+      pending.la = removeJob(lists[from], ji);
+      pending.ca = price(from, pending.la);
+      pending.lateA = side.late;
+      return pending.ca + pending.cb - cost[from] - cost[ti];
     }
-    assign[job.id] = best ? best.id : null;
-    if (best) taken[best.id]++;
+    pending.a = -1;
+    return pending.cb - cost[ti] - unCost[ji];
+  }
+  function applyMove(ji) {
+    if (pending.a >= 0) {
+      lists[pending.a] = pending.la;
+      cost[pending.a] = pending.ca;
+      lateOf[pending.a] = pending.lateA;
+    }
+    lists[pending.b] = pending.lb;
+    cost[pending.b] = pending.cb;
+    lateOf[pending.b] = pending.lateB;
+    owner[ji] = pending.b;
   }
 
-  // ---- Local search: try moving single jobs and swapping pairs until nothing improves.
-  let current = evaluate(ctx, assign).cost;
-  for (let round = 0; round < 25; round++) {
-    let improved = false;
-    for (const job of ctx.jobs) {
-      for (const t of ctx.techs) {
-        if (assign[job.id] === t.id || !eligibility(job, t).ok || !hasRoom(t)) continue;
-        const prev = assign[job.id];
-        assign[job.id] = t.id;
-        const c = evaluate(ctx, assign).cost;
-        if (c < current - 1e-6) {
-          current = c; improved = true;
-          taken[t.id]++;
-          if (prev) taken[prev]--;
-        } else assign[job.id] = prev;
+  /** Price "jobs ja and jb trade owners". Returns the change in total plan cost. */
+  function priceSwap(ja, jb) {
+    optionsChecked++;
+    const ta = owner[ja];
+    const tb = owner[jb];
+    pending.a = ta;
+    pending.la = addJob(removeJob(lists[ta], ja), jb);
+    pending.ca = price(ta, pending.la);
+    pending.lateA = side.late;
+    pending.b = tb;
+    pending.lb = addJob(removeJob(lists[tb], jb), ja);
+    pending.cb = price(tb, pending.lb);
+    pending.lateB = side.late;
+    return pending.ca + pending.cb - cost[ta] - cost[tb];
+  }
+  function applySwap(ja, jb) {
+    const ta = pending.a;
+    const tb = pending.b;
+    lists[ta] = pending.la;
+    cost[ta] = pending.ca;
+    lateOf[ta] = pending.lateA;
+    lists[tb] = pending.lb;
+    cost[tb] = pending.cb;
+    lateOf[tb] = pending.lateB;
+    owner[ja] = tb;
+    owner[jb] = ta;
+  }
+
+  /** Greedy: give job `ji` to the technician where the plan gets cheapest. */
+  function place(ji) {
+    let best = -1;
+    let bestDelta = 0;
+    for (const ti of el[ji]) {
+      if (!hasRoom(ti)) continue;
+      optionsChecked++;
+      const delta = price(ti, addJob(lists[ti], ji)) - cost[ti];
+      if (best < 0 || delta < bestDelta - TIE) {
+        best = ti;
+        bestDelta = delta;
       }
     }
-    for (let i = 0; i < ctx.jobs.length; i++) {
-      for (let j = i + 1; j < ctx.jobs.length; j++) {
-        const a = ctx.jobs[i], b = ctx.jobs[j];
-        const ta = assign[a.id], tb = assign[b.id];
-        if (!ta || !tb || ta === tb) continue;
-        if (!eligibility(a, techById[tb]).ok || !eligibility(b, techById[ta]).ok) continue;
-        assign[a.id] = tb; assign[b.id] = ta;
-        const c = evaluate(ctx, assign).cost;
-        if (c < current - 1e-6) { current = c; improved = true; } else { assign[a.id] = ta; assign[b.id] = tb; }
-      }
+    if (best >= 0) {
+      const next = addJob(lists[best], ji);
+      cost[best] = price(best, next);
+      lateOf[best] = side.late;
+      lists[best] = next;
+      owner[ji] = best;
     }
-    if (!improved) break;
   }
 
-  const afterEv = evaluate(ctx, assign);
+  // ---- Exact search: every single move and every swap until nothing improves.
+  function exactSearch() {
+    for (let round = 0; round < MAX_ROUNDS; round++) {
+      rounds++;
+      let improved = false;
+      for (let ji = 0; ji < J; ji++) {
+        for (const ti of el[ji]) {
+          if (owner[ji] === ti || !hasRoom(ti)) continue;
+          if (priceMove(ji, ti) < -MIN_GAIN) {
+            applyMove(ji);
+            improved = true;
+          }
+        }
+      }
+      for (let a = 0; a < J; a++) {
+        for (let b = a + 1; b < J; b++) {
+          const ta = owner[a];
+          const tb = owner[b];
+          if (ta < 0 || tb < 0 || ta === tb) continue;
+          if (!elig[a * T + tb] || !elig[b * T + ta]) continue;
+          if (priceSwap(a, b) < -MIN_GAIN) {
+            applySwap(a, b);
+            improved = true;
+          }
+        }
+      }
+      if (!improved) break;
+    }
+  }
+
+  // ---- Repair search: only look at jobs of technicians who have late jobs.
+  function repairSearch() {
+    for (let round = 0; round < MAX_ROUNDS; round++) {
+      const hot = [];
+      for (let ji = 0; ji < J; ji++) {
+        const o = owner[ji];
+        if (o < 0 ? el[ji].length > 0 : lateOf[o] > 0) hot.push(ji);
+      }
+      if (!hot.length) break;
+      rounds++;
+      let improved = false;
+      for (const ji of hot) {
+        // Best single move for this job.
+        let bestTi = -1;
+        let bestDelta = -MIN_GAIN;
+        const others = [];
+        for (const ti of el[ji]) {
+          if (owner[ji] === ti || !hasRoom(ti)) continue;
+          const delta = priceMove(ji, ti);
+          if (delta < bestDelta - TIE) {
+            bestDelta = delta;
+            bestTi = ti;
+          }
+          others.push([delta, ti]);
+        }
+        if (bestTi >= 0) {
+          priceMove(ji, bestTi); // refill `pending` for the winner
+          optionsChecked--; // that was the same option, not a new one
+          applyMove(ji);
+          improved = true;
+          continue;
+        }
+        // No single move helps: try swapping with jobs of the most promising technicians.
+        const from = owner[ji];
+        if (from < 0) continue;
+        others.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+        let swapped = false;
+        for (let k = 0; k < others.length && k < SWAP_PARTNERS && !swapped; k++) {
+          const tb = others[k][1];
+          for (const jb of lists[tb].slice()) {
+            if (!elig[jb * T + from]) continue;
+            if (priceSwap(ji, jb) < -MIN_GAIN) {
+              applySwap(ji, jb);
+              improved = true;
+              swapped = true;
+              break;
+            }
+          }
+        }
+      }
+      if (!improved) break;
+    }
+  }
+
+  if (mode === 'exact') {
+    for (let ji = 0; ji < J; ji++) place(ji);
+    exactSearch();
+  } else {
+    // Warm start: everyone keeps today's jobs when they may still do them.
+    const uncovered = [];
+    for (let ji = 0; ji < J; ji++) {
+      const ti = curIdx[ji];
+      if (ti >= 0 && elig[ji * T + ti] && hasRoom(ti)) {
+        lists[ti].push(ji); // jobs come in work order, so the list stays sorted
+        owner[ji] = ti;
+      } else uncovered.push(ji);
+    }
+    for (let ti = 0; ti < T; ti++) {
+      cost[ti] = price(ti, lists[ti]);
+      lateOf[ti] = side.late;
+    }
+    for (const ji of uncovered) place(ji);
+    repairSearch();
+  }
+
+  // ---- Final timing of the chosen plan.
+  const afterOut = { timing: new Array(J), load: new Array(T) };
+  let planCost = 0;
+  for (let ti = 0; ti < T; ti++) {
+    planCost += price(ti, lists[ti], -1, afterOut);
+  }
+  for (let ji = 0; ji < J; ji++) if (owner[ji] < 0) planCost += unCost[ji];
   const fmt = (ms) => new Date(ms).toISOString();
 
   // ---- Explain every job: why this person, and the next-best options.
-  const outJobs = ctx.jobs.map((job) => {
+  const outJobs = jobs.map((job, ji) => {
     const machine = machineById[job.machineId];
-    const tm = afterEv.timing[job.id];
-    const toId = assign[job.id] || null;
+    const tm = afterOut.timing[ji];
+    const toIdx = owner[ji];
+    const toId = toIdx >= 0 ? techs[toIdx].id : null;
     const reason = [];
     const blockers = [];
     if (toId) {
-      const t = techById[toId];
+      const t = techs[toIdx];
       const e = tm.exp;
       reason.push(`certified for ${job.machineType}`);
       if (e.level === 'machine') reason.push(`${e.count} past fixes on ${machine.name}, ${Math.round(e.slaRate * 100)}% on time`);
@@ -213,31 +491,37 @@ export function solve(dataset, rules = [], now = Date.now()) {
       const slackH = (job.dueAt - tm.finish) / HOUR;
       reason.push(slackH >= 0 ? `done ${slackH.toFixed(1)}h before SLA` : `still ${(-slackH).toFixed(1)}h late, best possible`);
       if (job.currentTechId && job.currentTechId !== toId) {
-        const from = techById[job.currentTechId];
+        const from = techs[techIndex.get(job.currentTechId)];
         if (from && !from.available) reason.unshift(`${from.name} unavailable`);
       }
       if (t.outsideHours > 0) reason.push(`${t.outsideHours}h of other-space work counted (Teamwork Graph)`);
     } else {
-      for (const t of ctx.techs) {
-        const el = eligibility(job, t);
-        if (!el.ok) blockers.push(el.why);
+      for (const t of techs) {
+        const el2 = eligibility(job, t);
+        if (!el2.ok) blockers.push(el2.why);
       }
     }
 
-    // Alternatives: what if a different eligible person took it?
+    // Alternatives: what if a different eligible person took it? Only the owner and the
+    // other person are re-priced, so this is cheap even with many people.
     const alternatives = [];
-    for (const t of ctx.techs) {
-      if (t.id === toId || !eligibility(job, t).ok) continue;
-      const trial = { ...assign, [job.id]: t.id };
-      const ev = evaluate(ctx, trial);
-      const tt = ev.timing[job.id];
+    let ownerWithout = 0; // cost of the current owner's day without this job
+    if (toIdx >= 0) ownerWithout = price(toIdx, removeJob(lists[toIdx], ji));
+    for (const ti of el[ji]) {
+      if (ti === toIdx) continue;
+      optionsChecked++;
+      const withJob = price(ti, addJob(lists[ti], ji), ji);
+      const extra =
+        toIdx >= 0
+          ? ownerWithout + withJob - cost[toIdx] - cost[ti]
+          : withJob - cost[ti] - unCost[ji];
       alternatives.push({
-        techId: t.id,
-        name: t.name,
-        finish: fmt(tt.finish),
-        late: tt.late,
-        extraCost: Math.round(ev.cost - afterEv.cost),
-        experience: tt.exp.count,
+        techId: techs[ti].id,
+        name: techs[ti].name,
+        finish: fmt(side.probeFinish),
+        late: side.probeLate,
+        extraCost: Math.round(extra) || 0, // `|| 0` turns -0 into 0
+        experience: side.probeCount,
       });
     }
     alternatives.sort((a, b) => a.extraCost - b.extraCost || (a.techId < b.techId ? -1 : 1));
@@ -265,11 +549,11 @@ export function solve(dataset, rules = [], now = Date.now()) {
 
   // ---- Flags the AI (and the manager) should look at.
   const flags = [];
-  for (const t of ctx.techs) {
-    const l = afterEv.techLoad[t.id];
+  techs.forEach((t, ti) => {
+    const l = afterOut.load[ti];
     if (l.overtime > 0) flags.push(`${t.name} would work ${l.overtime}h over the shift`);
     if (l.locations >= 3) flags.push(`${t.name} has jobs in ${l.locations} different buildings`);
-  }
+  });
   for (const j of outJobs) {
     if (!j.toTechId) flags.push(`${j.id} (${j.machineName}) has no eligible technician`);
     else if (j.late && j.criticality === 'critical') flags.push(`Critical ${j.id} (${j.machineName}) is still late`);
@@ -278,10 +562,12 @@ export function solve(dataset, rules = [], now = Date.now()) {
   return {
     now: fmt(now),
     rules,
-    metrics: { before: metricsOf(ctx, beforeEv, null), after: metricsOf(ctx, afterEv, assign) },
+    metrics: { before: metricsOf(ctx, beforeOut, null), after: metricsOf(ctx, afterOut, owner) },
     jobs: outJobs,
     moves: outJobs.filter((j) => j.moved),
-    techLoads: ctx.techs.map((t) => ({ techId: t.id, name: t.name, available: t.available, ...afterEv.techLoad[t.id] })),
+    techLoads: techs.map((t, ti) => ({ techId: t.id, name: t.name, available: t.available, ...afterOut.load[ti] })),
     flags,
+    // Counted inside the engine, no clock: the same input always gives the same numbers.
+    stats: { optionsChecked, rounds, mode, people: T, jobs: J, eligiblePairs, planCost: Math.round(planCost * 100) / 100 },
   };
 }
