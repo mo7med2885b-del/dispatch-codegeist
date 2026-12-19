@@ -1,0 +1,159 @@
+// Speed tests for the engine: the faster solver must give the SAME plans as before,
+// stay deterministic, keep every hard rule, and handle a 36-person site quickly.
+// Run: node test/engine-speed.test.mjs
+import assert from 'node:assert';
+import { buildDemoDataset } from '../src/data/seed.js';
+import { solve, REPAIR_FROM_JOBS } from '../src/engine/solver.js';
+import { makeBigSite, BIG_NOW, someoneOutRules } from './big-site.mjs';
+import { NOW, makeDataset, assertHardRules, rng, test, done } from './helpers.mjs';
+
+// Results of the engine BEFORE it was made faster (it priced the whole plan for every option),
+// frozen for the demo site at NOW. `plan` = "job>tech@finish!" (! = late), `alt` = the two
+// alternatives per job as "tech:extraCost". Alternative costs are rounded numbers: allow +-1.
+const FROZEN = {
+  'baseline': {"rules":[],"metrics":{"before":{"late":3,"criticalLate":2,"unassigned":0,"moved":0,"overtimeHours":1.6},"after":{"late":0,"criticalLate":0,"unassigned":0,"moved":1,"overtimeHours":0}},"plan":"WO-4>T2@2026-11-23T07:46:48.000Z WO-5>T5@2026-11-23T08:06:00.000Z WO-8>T2@2026-11-23T09:15:54.000Z WO-1>T2@2026-11-23T11:14:06.000Z WO-9>T4@2026-11-23T07:34:12.000Z WO-2>T1@2026-11-23T07:32:42.000Z WO-10>T1@2026-11-23T08:34:30.000Z WO-17>T5@2026-11-23T09:07:12.000Z WO-19>T6@2026-11-23T07:04:48.000Z WO-7>T2@2026-11-23T13:08:42.000Z WO-6>T6@2026-11-23T08:42:00.000Z WO-13>T3@2026-11-23T07:57:18.000Z WO-15>T6@2026-11-23T10:21:00.000Z WO-14>T4@2026-11-23T08:57:36.000Z WO-18>T5@2026-11-23T11:18:54.000Z WO-20>T3@2026-11-23T09:44:06.000Z WO-12>T5@2026-11-23T13:48:54.000Z WO-16>T4@2026-11-23T10:44:24.000Z WO-11>T3@2026-11-23T10:37:30.000Z WO-3>T1@2026-11-23T11:07:30.000Z","alt":"T4:17,T6:19|T3:9,T2:7138|T3:17,T5:51|T1:10,T4:16|T6:14,T2:1049|T3:9,T6:14|T3:9,T6:14|T1:12,T3:15|T1:7,T4:17|T4:16,T6:16|T1:7,T4:17|T1:9,T5:62|T4:12,T2:30|T5:57|T4:4|T6:19,T1:31|T1:10,T3:14|T5:123|T6:19,T1:21|T3:15,T5:106"},
+  'out-T1': {"rules":[{"type":"techOut","techId":"T1"}],"metrics":{"before":{"late":6,"criticalLate":4,"unassigned":3,"moved":0,"overtimeHours":1.6},"after":{"late":0,"criticalLate":0,"unassigned":0,"moved":5,"overtimeHours":0.1}},"plan":"WO-4>T2@2026-11-23T07:46:48.000Z WO-5>T5@2026-11-23T08:06:00.000Z WO-8>T2@2026-11-23T09:15:54.000Z WO-1>T2@2026-11-23T11:14:06.000Z WO-9>T4@2026-11-23T07:34:12.000Z WO-2>T3@2026-11-23T07:23:42.000Z WO-10>T3@2026-11-23T08:19:30.000Z WO-17>T5@2026-11-23T09:07:12.000Z WO-19>T6@2026-11-23T07:04:48.000Z WO-7>T2@2026-11-23T13:08:42.000Z WO-6>T6@2026-11-23T08:42:00.000Z WO-13>T3@2026-11-23T10:16:48.000Z WO-15>T6@2026-11-23T10:21:00.000Z WO-14>T4@2026-11-23T08:57:36.000Z WO-18>T4@2026-11-23T10:17:42.000Z WO-20>T3@2026-11-23T12:03:36.000Z WO-12>T5@2026-11-23T11:37:12.000Z WO-16>T4@2026-11-23T12:04:30.000Z WO-11>T3@2026-11-23T12:57:00.000Z WO-3>T5@2026-11-23T14:07:12.000Z","alt":"T6:19,T4:25|T3:120,T2:7133|T5:59,T3:86|T6:17,T4:30|T6:14,T2:1049|T6:5|T6:5|T3:11|T4:17,T2:1028|T4:16,T6:16|T4:17,T2:35|T5:70|T4:12,T2:30|T5:85|T5:84|T6:19|T3:83|T5:151|T6:19|T3:70"},
+  'out-T2': {"rules":[{"type":"techOut","techId":"T2"}],"metrics":{"before":{"late":5,"criticalLate":4,"unassigned":5,"moved":0,"overtimeHours":0},"after":{"late":0,"criticalLate":0,"unassigned":0,"moved":5,"overtimeHours":0}},"plan":"WO-4>T4@2026-11-23T08:38:24.000Z WO-5>T5@2026-11-23T08:06:00.000Z WO-8>T3@2026-11-23T08:14:24.000Z WO-1>T1@2026-11-23T07:21:00.000Z WO-9>T4@2026-11-23T09:42:36.000Z WO-2>T1@2026-11-23T08:53:42.000Z WO-10>T1@2026-11-23T09:55:30.000Z WO-17>T5@2026-11-23T09:07:12.000Z WO-19>T6@2026-11-23T07:04:48.000Z WO-7>T6@2026-11-23T08:43:48.000Z WO-6>T6@2026-11-23T10:21:00.000Z WO-13>T3@2026-11-23T09:41:42.000Z WO-15>T6@2026-11-23T12:00:00.000Z WO-14>T4@2026-11-23T11:06:00.000Z WO-18>T5@2026-11-23T11:18:54.000Z WO-20>T3@2026-11-23T11:28:30.000Z WO-12>T5@2026-11-23T13:48:54.000Z WO-16>T4@2026-11-23T12:52:48.000Z WO-11>T3@2026-11-23T12:21:54.000Z WO-3>T1@2026-11-23T12:28:30.000Z","alt":"T6:51|T3:60|T5:34|T6:32,T4:72|T6:19|T3:40,T6:40|T6:18,T3:22|T3:15,T1:33|T4:17,T1:22|T4:20|T4:35,T1:40|T1:50,T5:62|T4:32|T5:57|T4:12|T6:47,T1:85|T1:31,T3:64|T5:123|T6:19,T1:42|T3:64,T5:106"},
+  'out-T3': {"rules":[{"type":"techOut","techId":"T3"}],"metrics":{"before":{"late":6,"criticalLate":2,"unassigned":3,"moved":0,"overtimeHours":1.6},"after":{"late":0,"criticalLate":0,"unassigned":0,"moved":5,"overtimeHours":0}},"plan":"WO-4>T2@2026-11-23T07:46:48.000Z WO-5>T5@2026-11-23T08:06:00.000Z WO-8>T2@2026-11-23T09:15:54.000Z WO-1>T2@2026-11-23T11:14:06.000Z WO-9>T4@2026-11-23T07:34:12.000Z WO-2>T1@2026-11-23T07:32:42.000Z WO-10>T1@2026-11-23T08:34:30.000Z WO-17>T5@2026-11-23T09:07:12.000Z WO-19>T6@2026-11-23T07:04:48.000Z WO-7>T2@2026-11-23T13:08:42.000Z WO-6>T6@2026-11-23T08:42:00.000Z WO-13>T5@2026-11-23T10:39:00.000Z WO-15>T6@2026-11-23T10:21:00.000Z WO-14>T4@2026-11-23T08:57:36.000Z WO-18>T4@2026-11-23T10:17:42.000Z WO-20>T6@2026-11-23T13:03:00.000Z WO-12>T5@2026-11-23T13:09:00.000Z WO-16>T4@2026-11-23T12:04:30.000Z WO-11>T1@2026-11-23T10:08:06.000Z WO-3>T1@2026-11-23T13:11:06.000Z","alt":"T4:25,T6:109|T2:7138|T5:25|T4:30,T1:31|T6:60,T2:1049|T6:82|T6:60|T1:20|T4:17,T1:30|T4:16,T6:44|T4:17,T2:35|T1:29|T4:12,T2:30|T5:51|T5:50|T1:53|T1:59|T5:97|T6:4|T5:79"},
+  'out-T4': {"rules":[{"type":"techOut","techId":"T4"}],"metrics":{"before":{"late":6,"criticalLate":3,"unassigned":3,"moved":0,"overtimeHours":1.6},"after":{"late":0,"criticalLate":0,"unassigned":0,"moved":6,"overtimeHours":0.6}},"plan":"WO-4>T2@2026-11-23T07:46:48.000Z WO-5>T2@2026-11-23T10:15:18.000Z WO-8>T3@2026-11-23T08:14:24.000Z WO-1>T1@2026-11-23T07:21:00.000Z WO-9>T2@2026-11-23T11:08:42.000Z WO-2>T1@2026-11-23T08:53:42.000Z WO-10>T1@2026-11-23T09:55:30.000Z WO-17>T3@2026-11-23T09:12:36.000Z WO-19>T6@2026-11-23T07:04:48.000Z WO-7>T2@2026-11-23T13:03:18.000Z WO-6>T6@2026-11-23T08:42:00.000Z WO-13>T3@2026-11-23T10:39:54.000Z WO-15>T6@2026-11-23T10:21:00.000Z WO-14>T5@2026-11-23T07:37:48.000Z WO-18>T5@2026-11-23T09:19:30.000Z WO-20>T3@2026-11-23T12:26:42.000Z WO-12>T5@2026-11-23T11:49:30.000Z WO-16>T5@2026-11-23T14:35:06.000Z WO-11>T3@2026-11-23T13:20:06.000Z WO-3>T1@2026-11-23T12:28:30.000Z","alt":"T6:19|T5:92,T3:107|T5:41,T2:4030|T6:7,T2:4096|T6:7|T6:14,T3:79|T6:14,T3:60|T1:17,T5:25|T1:22,T2:1022|T6:16|T2:31,T1:40|T1:50,T5:70|T2:27|||T6:19,T1:85|T1:7,T3:79||T6:19,T1:42|T3:103,T5:134"},
+  'out-T5': {"rules":[{"type":"techOut","techId":"T5"}],"metrics":{"before":{"late":6,"criticalLate":2,"unassigned":3,"moved":0,"overtimeHours":1.6},"after":{"late":0,"criticalLate":0,"unassigned":0,"moved":7,"overtimeHours":0}},"plan":"WO-4>T2@2026-11-23T07:46:48.000Z WO-5>T2@2026-11-23T10:15:18.000Z WO-8>T3@2026-11-23T08:14:24.000Z WO-1>T1@2026-11-23T07:21:00.000Z WO-9>T4@2026-11-23T07:34:12.000Z WO-2>T1@2026-11-23T08:53:42.000Z WO-10>T1@2026-11-23T09:55:30.000Z WO-17>T1@2026-11-23T11:27:54.000Z WO-19>T6@2026-11-23T07:04:48.000Z WO-7>T2@2026-11-23T12:09:54.000Z WO-6>T6@2026-11-23T08:42:00.000Z WO-13>T3@2026-11-23T09:41:42.000Z WO-15>T6@2026-11-23T10:21:00.000Z WO-14>T4@2026-11-23T08:57:36.000Z WO-18>T4@2026-11-23T10:17:42.000Z WO-20>T6@2026-11-23T13:03:00.000Z WO-12>T1@2026-11-23T14:00:18.000Z WO-16>T4@2026-11-23T12:04:30.000Z WO-11>T3@2026-11-23T10:35:06.000Z WO-3>T3@2026-11-23T13:27:36.000Z","alt":"T4:25,T6:109|T3:112|T2:3990|T4:19,T6:73|T2:6,T6:60|T6:82,T3:84|T6:60,T3:65|T3:20|T2:10,T4:17|T4:16,T6:44|T2:10,T4:17|T1:70|T2:8,T4:12|||T3:31,T1:86|T3:97||T6:24,T1:82|T1:87"},
+  'out-T6': {"rules":[{"type":"techOut","techId":"T6"}],"metrics":{"before":{"late":6,"criticalLate":2,"unassigned":3,"moved":0,"overtimeHours":1.6},"after":{"late":0,"criticalLate":0,"unassigned":0,"moved":6,"overtimeHours":0}},"plan":"WO-4>T2@2026-11-23T07:46:48.000Z WO-5>T5@2026-11-23T08:06:00.000Z WO-8>T2@2026-11-23T09:15:54.000Z WO-1>T1@2026-11-23T07:21:00.000Z WO-9>T4@2026-11-23T07:34:12.000Z WO-2>T1@2026-11-23T08:53:42.000Z WO-10>T1@2026-11-23T09:55:30.000Z WO-17>T5@2026-11-23T09:07:12.000Z WO-19>T1@2026-11-23T11:18:54.000Z WO-7>T2@2026-11-23T11:10:30.000Z WO-6>T1@2026-11-23T12:39:00.000Z WO-13>T3@2026-11-23T07:57:18.000Z WO-15>T2@2026-11-23T12:35:06.000Z WO-14>T4@2026-11-23T08:57:36.000Z WO-18>T5@2026-11-23T11:18:54.000Z WO-20>T3@2026-11-23T09:44:06.000Z WO-12>T5@2026-11-23T13:48:54.000Z WO-16>T4@2026-11-23T10:44:24.000Z WO-11>T3@2026-11-23T10:37:30.000Z WO-3>T3@2026-11-23T13:30:00.000Z","alt":"T4:17|T3:105,T2:4042|T5:51,T3:67|T4:6,T2:12|T2:6|T3:45|T3:26|T1:19,T3:34|T2:4,T4:10|T4:16|T2:6,T4:11|T1:37,T5:62|T4:4|T5:57|T4:4|T1:71|T1:58,T3:110|T5:123|T1:28|T1:54,T5:91"},
+  'down-M1': {"rules":[{"type":"machineDown","machineId":"M1"}],"metrics":{"before":{"late":4,"criticalLate":3,"unassigned":1,"moved":0,"overtimeHours":1.6},"after":{"late":0,"criticalLate":0,"unassigned":0,"moved":2,"overtimeHours":0}},"plan":"NEW-M1>T1@2026-11-23T08:42:00.000Z WO-4>T2@2026-11-23T07:46:48.000Z WO-5>T5@2026-11-23T08:06:00.000Z WO-8>T2@2026-11-23T09:15:54.000Z WO-1>T2@2026-11-23T11:14:06.000Z WO-9>T4@2026-11-23T07:34:12.000Z WO-2>T1@2026-11-23T10:14:42.000Z WO-10>T1@2026-11-23T11:16:30.000Z WO-17>T5@2026-11-23T09:07:12.000Z WO-19>T6@2026-11-23T07:04:48.000Z WO-7>T2@2026-11-23T13:08:42.000Z WO-6>T6@2026-11-23T08:42:00.000Z WO-13>T3@2026-11-23T07:57:18.000Z WO-15>T6@2026-11-23T10:21:00.000Z WO-14>T4@2026-11-23T08:57:36.000Z WO-18>T5@2026-11-23T11:18:54.000Z WO-20>T3@2026-11-23T09:44:06.000Z WO-12>T5@2026-11-23T13:48:54.000Z WO-16>T4@2026-11-23T10:44:24.000Z WO-11>T3@2026-11-23T10:37:30.000Z WO-3>T1@2026-11-23T13:49:30.000Z","alt":"T6:31,T4:3037|T4:17,T6:19|T3:9,T2:7138|T3:17,T5:51|T4:16,T6:17|T6:14,T2:1049|T3:9,T6:14|T3:9,T6:14|T3:15,T1:87|T4:17,T1:76|T4:16,T6:16|T4:17,T2:35|T5:62,T1:104|T4:12,T2:30|T5:57|T4:4|T6:19,T1:139|T3:14,T1:85|T5:123|T6:19,T1:96|T3:15,T5:106"},
+  'down-M2': {"rules":[{"type":"machineDown","machineId":"M2"}],"metrics":{"before":{"late":4,"criticalLate":3,"unassigned":1,"moved":0,"overtimeHours":1.6},"after":{"late":0,"criticalLate":0,"unassigned":0,"moved":3,"overtimeHours":0}},"plan":"NEW-M2>T1@2026-11-23T09:10:12.000Z WO-4>T2@2026-11-23T07:46:48.000Z WO-5>T5@2026-11-23T08:06:00.000Z WO-8>T2@2026-11-23T09:15:54.000Z WO-1>T2@2026-11-23T11:14:06.000Z WO-9>T4@2026-11-23T07:34:12.000Z WO-2>T3@2026-11-23T07:23:42.000Z WO-10>T1@2026-11-23T10:42:00.000Z WO-17>T5@2026-11-23T09:07:12.000Z WO-19>T6@2026-11-23T07:04:48.000Z WO-7>T2@2026-11-23T13:08:42.000Z WO-6>T6@2026-11-23T08:42:00.000Z WO-13>T3@2026-11-23T09:21:00.000Z WO-15>T6@2026-11-23T10:21:00.000Z WO-14>T4@2026-11-23T08:57:36.000Z WO-18>T5@2026-11-23T11:18:54.000Z WO-20>T3@2026-11-23T11:07:48.000Z WO-12>T5@2026-11-23T13:48:54.000Z WO-16>T4@2026-11-23T10:44:24.000Z WO-11>T3@2026-11-23T12:01:12.000Z WO-3>T1@2026-11-23T13:15:00.000Z","alt":"T6:5,T4:10|T4:17,T6:19|T3:87,T2:7138|T3:49,T5:51|T4:16,T6:17|T6:14,T2:1049|T6:5,T1:23|T3:9,T6:14|T3:15,T1:64|T4:17,T1:53|T4:16,T6:16|T4:17,T2:35|T5:62,T1:81|T4:12,T2:30|T5:57|T4:4|T6:19,T1:116|T3:50,T1:62|T5:123|T6:19,T1:73|T3:51,T5:106"},
+  'down-M3': {"rules":[{"type":"machineDown","machineId":"M3"}],"metrics":{"before":{"late":4,"criticalLate":3,"unassigned":1,"moved":0,"overtimeHours":1.6},"after":{"late":0,"criticalLate":0,"unassigned":0,"moved":2,"overtimeHours":0}},"plan":"NEW-M3>T3@2026-11-23T08:47:24.000Z WO-4>T2@2026-11-23T07:46:48.000Z WO-5>T5@2026-11-23T08:06:00.000Z WO-8>T2@2026-11-23T09:15:54.000Z WO-1>T2@2026-11-23T11:14:06.000Z WO-9>T4@2026-11-23T07:34:12.000Z WO-2>T1@2026-11-23T07:32:42.000Z WO-10>T1@2026-11-23T08:34:30.000Z WO-17>T5@2026-11-23T09:07:12.000Z WO-19>T6@2026-11-23T07:04:48.000Z WO-7>T2@2026-11-23T13:08:42.000Z WO-6>T6@2026-11-23T08:42:00.000Z WO-13>T3@2026-11-23T10:44:42.000Z WO-15>T6@2026-11-23T10:21:00.000Z WO-14>T4@2026-11-23T08:57:36.000Z WO-18>T5@2026-11-23T11:18:54.000Z WO-20>T3@2026-11-23T12:31:30.000Z WO-12>T5@2026-11-23T13:48:54.000Z WO-16>T4@2026-11-23T10:44:24.000Z WO-11>T3@2026-11-23T13:24:54.000Z WO-3>T1@2026-11-23T11:07:30.000Z","alt":"T1:12,T6:32|T4:17,T6:19|T3:3116,T2:7138|T5:51,T3:64|T1:10,T4:16|T6:14,T2:1049|T6:14,T3:41|T6:14,T3:23|T1:12,T3:31|T1:7,T4:17|T4:16,T6:16|T1:7,T4:17|T1:9,T5:62|T4:12,T2:30|T5:57|T4:4|T6:19,T1:31|T1:10,T3:106|T5:123|T6:19,T1:21|T3:106,T5:106"},
+  'down-M4': {"rules":[{"type":"machineDown","machineId":"M4"}],"metrics":{"before":{"late":4,"criticalLate":3,"unassigned":1,"moved":0,"overtimeHours":1.6},"after":{"late":0,"criticalLate":0,"unassigned":0,"moved":2,"overtimeHours":0}},"plan":"NEW-M4>T3@2026-11-23T09:10:12.000Z WO-4>T2@2026-11-23T07:46:48.000Z WO-5>T5@2026-11-23T08:06:00.000Z WO-8>T2@2026-11-23T09:15:54.000Z WO-1>T2@2026-11-23T11:14:06.000Z WO-9>T4@2026-11-23T07:34:12.000Z WO-2>T1@2026-11-23T07:32:42.000Z WO-10>T1@2026-11-23T08:34:30.000Z WO-17>T5@2026-11-23T09:07:12.000Z WO-19>T6@2026-11-23T07:04:48.000Z WO-7>T2@2026-11-23T13:08:42.000Z WO-6>T6@2026-11-23T08:42:00.000Z WO-13>T3@2026-11-23T10:37:30.000Z WO-15>T6@2026-11-23T10:21:00.000Z WO-14>T4@2026-11-23T08:57:36.000Z WO-18>T5@2026-11-23T11:18:54.000Z WO-20>T3@2026-11-23T12:24:18.000Z WO-12>T5@2026-11-23T13:48:54.000Z WO-16>T4@2026-11-23T10:44:24.000Z WO-11>T3@2026-11-23T13:17:42.000Z WO-3>T1@2026-11-23T11:07:30.000Z","alt":"T6:34,T1:61|T4:17,T6:19|T3:3109,T2:7138|T5:51,T3:59|T1:10,T4:16|T6:14,T2:1049|T6:14,T3:77|T6:14,T3:59|T1:12,T3:26|T1:7,T4:17|T4:16,T6:16|T1:7,T4:17|T1:9,T5:62|T4:12,T2:30|T5:57|T4:4|T6:19,T1:31|T1:10,T3:101|T5:123|T6:19,T1:21|T3:102,T5:106"},
+  'down-M5': {"rules":[{"type":"machineDown","machineId":"M5"}],"metrics":{"before":{"late":4,"criticalLate":3,"unassigned":1,"moved":0,"overtimeHours":1.6},"after":{"late":0,"criticalLate":0,"unassigned":0,"moved":4,"overtimeHours":0}},"plan":"NEW-M5>T2@2026-11-23T08:40:12.000Z WO-4>T2@2026-11-23T10:27:00.000Z WO-5>T5@2026-11-23T08:06:00.000Z WO-8>T3@2026-11-23T08:14:24.000Z WO-1>T1@2026-11-23T07:21:00.000Z WO-9>T4@2026-11-23T07:34:12.000Z WO-2>T1@2026-11-23T08:53:42.000Z WO-10>T1@2026-11-23T09:55:30.000Z WO-17>T5@2026-11-23T09:07:12.000Z WO-19>T6@2026-11-23T07:04:48.000Z WO-7>T2@2026-11-23T12:21:36.000Z WO-6>T6@2026-11-23T08:42:00.000Z WO-13>T3@2026-11-23T09:41:42.000Z WO-15>T6@2026-11-23T10:21:00.000Z WO-14>T4@2026-11-23T08:57:36.000Z WO-18>T5@2026-11-23T11:18:54.000Z WO-20>T3@2026-11-23T11:28:30.000Z WO-12>T5@2026-11-23T13:48:54.000Z WO-16>T4@2026-11-23T10:44:24.000Z WO-11>T3@2026-11-23T12:21:54.000Z WO-3>T1@2026-11-23T12:28:30.000Z","alt":"T4:5,T6:34|T4:17,T6:19|T3:60,T2:4081|T5:34,T2:3998|T4:6,T6:7|T2:6,T6:14|T6:14,T3:40|T6:14,T3:22|T3:15,T1:33|T2:10,T4:17|T4:16,T6:16|T2:10,T4:17|T1:50,T5:62|T2:8,T4:12|T5:57|T4:4|T6:19,T1:85|T1:31,T3:64|T5:123|T6:19,T1:42|T3:64,T5:106"},
+  'down-M6': {"rules":[{"type":"machineDown","machineId":"M6"}],"metrics":{"before":{"late":4,"criticalLate":3,"unassigned":1,"moved":0,"overtimeHours":1.6},"after":{"late":0,"criticalLate":0,"unassigned":0,"moved":2,"overtimeHours":0}},"plan":"NEW-M6>T6@2026-11-23T09:18:00.000Z WO-4>T2@2026-11-23T07:46:48.000Z WO-5>T5@2026-11-23T08:06:00.000Z WO-8>T2@2026-11-23T09:15:54.000Z WO-1>T2@2026-11-23T11:14:06.000Z WO-9>T4@2026-11-23T07:34:12.000Z WO-2>T1@2026-11-23T07:32:42.000Z WO-10>T1@2026-11-23T08:34:30.000Z WO-17>T5@2026-11-23T09:07:12.000Z WO-19>T6@2026-11-23T10:22:48.000Z WO-7>T2@2026-11-23T13:08:42.000Z WO-6>T6@2026-11-23T12:00:00.000Z WO-13>T3@2026-11-23T07:57:18.000Z WO-15>T6@2026-11-23T13:39:00.000Z WO-14>T4@2026-11-23T08:57:36.000Z WO-18>T5@2026-11-23T11:18:54.000Z WO-20>T3@2026-11-23T09:44:06.000Z WO-12>T5@2026-11-23T13:48:54.000Z WO-16>T4@2026-11-23T10:44:24.000Z WO-11>T3@2026-11-23T10:37:30.000Z WO-3>T1@2026-11-23T11:07:30.000Z","alt":"T4:0,T2:10279|T4:17,T6:4145|T3:9,T2:7138|T3:17,T5:51|T1:10,T4:16|T6:84,T2:1049|T3:9,T6:106|T3:9,T6:84|T1:12,T3:15|T1:7,T4:17|T4:16,T6:68|T1:7,T4:17|T1:9,T5:62|T4:12,T2:30|T5:57|T4:4|T1:31,T6:113|T1:10,T3:14|T5:123|T1:21,T6:69|T3:15,T5:106"},
+  'down-M7': {"rules":[{"type":"machineDown","machineId":"M7"}],"metrics":{"before":{"late":4,"criticalLate":3,"unassigned":1,"moved":0,"overtimeHours":1.6},"after":{"late":0,"criticalLate":0,"unassigned":0,"moved":2,"overtimeHours":0}},"plan":"NEW-M7>T3@2026-11-23T08:51:00.000Z WO-4>T2@2026-11-23T07:46:48.000Z WO-5>T5@2026-11-23T08:06:00.000Z WO-8>T2@2026-11-23T09:15:54.000Z WO-1>T2@2026-11-23T11:14:06.000Z WO-9>T4@2026-11-23T07:34:12.000Z WO-2>T1@2026-11-23T07:32:42.000Z WO-10>T1@2026-11-23T08:34:30.000Z WO-17>T5@2026-11-23T09:07:12.000Z WO-19>T6@2026-11-23T07:04:48.000Z WO-7>T2@2026-11-23T13:08:42.000Z WO-6>T6@2026-11-23T08:42:00.000Z WO-13>T3@2026-11-23T10:48:18.000Z WO-15>T6@2026-11-23T10:21:00.000Z WO-14>T4@2026-11-23T08:57:36.000Z WO-18>T5@2026-11-23T11:18:54.000Z WO-20>T3@2026-11-23T12:35:06.000Z WO-12>T5@2026-11-23T13:48:54.000Z WO-16>T4@2026-11-23T10:44:24.000Z WO-11>T3@2026-11-23T13:28:30.000Z WO-3>T1@2026-11-23T11:07:30.000Z","alt":"T1:5,T5:3165|T4:17,T6:19|T3:3119,T2:7138|T5:51,T3:66|T1:10,T4:16|T6:14,T2:1049|T6:14,T3:44|T6:14,T3:25|T1:12,T3:33|T1:7,T4:17|T4:16,T6:16|T1:7,T4:17|T1:9,T5:62|T4:12,T2:30|T5:57|T4:4|T6:19,T1:31|T1:10,T3:109|T5:123|T6:19,T1:21|T5:106,T3:109"},
+  'down-M8': {"rules":[{"type":"machineDown","machineId":"M8"}],"metrics":{"before":{"late":4,"criticalLate":3,"unassigned":1,"moved":0,"overtimeHours":1.6},"after":{"late":0,"criticalLate":0,"unassigned":0,"moved":2,"overtimeHours":0}},"plan":"NEW-M8>T3@2026-11-23T09:24:36.000Z WO-4>T2@2026-11-23T07:46:48.000Z WO-5>T5@2026-11-23T08:06:00.000Z WO-8>T2@2026-11-23T09:15:54.000Z WO-1>T2@2026-11-23T11:14:06.000Z WO-9>T4@2026-11-23T07:34:12.000Z WO-2>T1@2026-11-23T07:32:42.000Z WO-10>T1@2026-11-23T08:34:30.000Z WO-17>T5@2026-11-23T09:07:12.000Z WO-19>T6@2026-11-23T07:04:48.000Z WO-7>T2@2026-11-23T13:08:42.000Z WO-6>T6@2026-11-23T08:42:00.000Z WO-13>T3@2026-11-23T10:51:54.000Z WO-15>T6@2026-11-23T10:21:00.000Z WO-14>T4@2026-11-23T08:57:36.000Z WO-18>T5@2026-11-23T11:18:54.000Z WO-20>T3@2026-11-23T12:38:42.000Z WO-12>T5@2026-11-23T13:48:54.000Z WO-16>T4@2026-11-23T10:44:24.000Z WO-11>T3@2026-11-23T13:32:06.000Z WO-3>T1@2026-11-23T11:07:30.000Z","alt":"T1:47,T5:112|T4:17,T6:19|T3:3123,T2:7138|T5:51,T3:68|T1:10,T4:16|T6:14,T2:1049|T6:14,T3:87|T6:14,T3:68|T1:12,T3:36|T1:7,T4:17|T4:16,T6:16|T1:7,T4:17|T1:9,T5:62|T4:12,T2:30|T5:57|T4:4|T6:19,T1:31|T1:10,T3:111|T5:123|T6:19,T1:21|T5:106,T3:111"},
+  'down-M9': {"rules":[{"type":"machineDown","machineId":"M9"}],"metrics":{"before":{"late":4,"criticalLate":3,"unassigned":1,"moved":0,"overtimeHours":1.6},"after":{"late":0,"criticalLate":0,"unassigned":0,"moved":3,"overtimeHours":0}},"plan":"NEW-M9>T5@2026-11-23T07:40:48.000Z WO-4>T2@2026-11-23T07:46:48.000Z WO-5>T5@2026-11-23T09:46:48.000Z WO-8>T2@2026-11-23T09:15:54.000Z WO-1>T2@2026-11-23T11:14:06.000Z WO-9>T4@2026-11-23T07:34:12.000Z WO-2>T1@2026-11-23T07:32:42.000Z WO-10>T1@2026-11-23T08:34:30.000Z WO-17>T5@2026-11-23T10:48:00.000Z WO-19>T6@2026-11-23T07:04:48.000Z WO-7>T2@2026-11-23T13:08:42.000Z WO-6>T6@2026-11-23T08:42:00.000Z WO-13>T3@2026-11-23T07:57:18.000Z WO-15>T6@2026-11-23T10:21:00.000Z WO-14>T4@2026-11-23T08:57:36.000Z WO-18>T5@2026-11-23T12:59:42.000Z WO-20>T3@2026-11-23T09:44:06.000Z WO-12>T1@2026-11-23T10:36:54.000Z WO-16>T4@2026-11-23T10:44:24.000Z WO-11>T3@2026-11-23T10:37:30.000Z WO-3>T1@2026-11-23T13:09:54.000Z","alt":"T3:9,T2:4106|T4:17,T6:19|T3:9,T2:7138|T3:17,T5:18|T4:16,T6:17|T6:14,T2:1049|T3:9,T6:14|T3:9,T6:14|T3:15,T1:60|T4:17,T1:49|T4:16,T6:16|T4:17,T2:35|T5:30,T1:78|T4:12,T2:30|T5:24|T4:4|T6:19,T1:112|T3:3,T5:50|T5:70|T6:19,T1:70|T3:15,T5:94"},
+  'down-M10': {"rules":[{"type":"machineDown","machineId":"M10"}],"metrics":{"before":{"late":4,"criticalLate":3,"unassigned":1,"moved":0,"overtimeHours":1.6},"after":{"late":0,"criticalLate":0,"unassigned":0,"moved":2,"overtimeHours":0}},"plan":"NEW-M10>T4@2026-11-23T08:40:12.000Z WO-4>T2@2026-11-23T07:46:48.000Z WO-5>T5@2026-11-23T08:06:00.000Z WO-8>T2@2026-11-23T09:15:54.000Z WO-1>T2@2026-11-23T11:14:06.000Z WO-9>T4@2026-11-23T10:14:24.000Z WO-2>T1@2026-11-23T07:32:42.000Z WO-10>T1@2026-11-23T08:34:30.000Z WO-17>T5@2026-11-23T09:07:12.000Z WO-19>T6@2026-11-23T07:04:48.000Z WO-7>T2@2026-11-23T13:08:42.000Z WO-6>T6@2026-11-23T08:42:00.000Z WO-13>T3@2026-11-23T07:57:18.000Z WO-15>T6@2026-11-23T10:21:00.000Z WO-14>T4@2026-11-23T11:37:48.000Z WO-18>T5@2026-11-23T11:18:54.000Z WO-20>T3@2026-11-23T09:44:06.000Z WO-12>T5@2026-11-23T13:48:54.000Z WO-16>T4@2026-11-23T13:24:36.000Z WO-11>T3@2026-11-23T10:37:30.000Z WO-3>T1@2026-11-23T11:07:30.000Z","alt":"T5:4197|T6:19,T4:79|T3:9,T2:7138|T3:17,T5:51|T1:10,T6:17|T6:14,T2:1049|T3:9,T6:14|T3:9,T6:14|T1:12,T3:15|T1:7,T4:36|T6:16,T4:57|T1:7,T2:35|T1:9,T5:62|T2:30,T4:53|T5:57|T4:34|T6:19,T1:31|T1:10,T3:14|T5:123|T6:19,T1:21|T3:15,T5:106"},
+  'out-T2-down-M3': {"rules":[{"type":"techOut","techId":"T2"},{"type":"machineDown","machineId":"M3"}],"metrics":{"before":{"late":6,"criticalLate":5,"unassigned":6,"moved":0,"overtimeHours":0},"after":{"late":0,"criticalLate":0,"unassigned":0,"moved":8,"overtimeHours":0.1}},"plan":"NEW-M3>T3@2026-11-23T08:47:24.000Z WO-4>T4@2026-11-23T08:38:24.000Z WO-5>T5@2026-11-23T08:06:00.000Z WO-8>T5@2026-11-23T09:21:36.000Z WO-1>T1@2026-11-23T07:21:00.000Z WO-9>T4@2026-11-23T09:42:36.000Z WO-2>T1@2026-11-23T08:53:42.000Z WO-10>T6@2026-11-23T07:36:00.000Z WO-17>T5@2026-11-23T10:22:48.000Z WO-19>T6@2026-11-23T09:10:48.000Z WO-7>T6@2026-11-23T10:49:48.000Z WO-6>T6@2026-11-23T12:27:00.000Z WO-13>T3@2026-11-23T10:44:42.000Z WO-15>T6@2026-11-23T14:06:00.000Z WO-14>T4@2026-11-23T11:06:00.000Z WO-18>T5@2026-11-23T12:34:30.000Z WO-20>T3@2026-11-23T12:31:30.000Z WO-12>T1@2026-11-23T10:56:06.000Z WO-16>T4@2026-11-23T12:52:48.000Z WO-11>T3@2026-11-23T13:24:54.000Z WO-3>T1@2026-11-23T13:29:06.000Z","alt":"T1:106,T6:1149|T6:1111|T3:3116|T3:55|T6:71,T4:72|T6:78|T3:41,T6:79|T1:3,T3:5|T3:31,T1:73|T4:13,T1:58|T4:16|T4:31,T1:76|T5:13,T1:91|T4:28|T5:19|T4:12|T1:125,T6:127|T5:33,T3:96|T5:53|T1:82,T6:83|T5:77,T3:106"},
+  'partial-day': {"rules":[{"type":"techAvailableFrom","techId":"T1","at":"2026-11-23T09:00:00.000Z"},{"type":"techLeavesAt","techId":"T2","at":"2026-11-23T08:00:00.000Z"}],"metrics":{"before":{"late":4,"criticalLate":3,"unassigned":0,"moved":0,"overtimeHours":7.7},"after":{"late":0,"criticalLate":0,"unassigned":0,"moved":4,"overtimeHours":0.1}},"plan":"WO-4>T2@2026-11-23T07:46:48.000Z WO-5>T5@2026-11-23T08:06:00.000Z WO-8>T3@2026-11-23T08:14:24.000Z WO-1>T4@2026-11-23T08:15:18.000Z WO-9>T4@2026-11-23T09:49:30.000Z WO-2>T1@2026-11-23T10:32:42.000Z WO-10>T1@2026-11-23T11:34:30.000Z WO-17>T5@2026-11-23T09:07:12.000Z WO-19>T6@2026-11-23T07:04:48.000Z WO-7>T6@2026-11-23T08:43:48.000Z WO-6>T6@2026-11-23T10:21:00.000Z WO-13>T3@2026-11-23T09:41:42.000Z WO-15>T6@2026-11-23T12:00:00.000Z WO-14>T4@2026-11-23T11:12:54.000Z WO-18>T5@2026-11-23T11:18:54.000Z WO-20>T3@2026-11-23T11:28:30.000Z WO-12>T5@2026-11-23T13:48:54.000Z WO-16>T4@2026-11-23T12:59:42.000Z WO-11>T3@2026-11-23T12:21:54.000Z WO-3>T1@2026-11-23T14:07:30.000Z","alt":"T6:67,T4:83|T3:60,T2:9057|T5:34,T2:8989|T6:25,T1:48|T6:18,T2:8827|T3:35,T6:35|T6:13,T3:17|T3:15,T1:94|T4:19,T1:83|T4:25,T2:6976|T4:40,T1:101|T5:62,T1:111|T4:37,T2:6690|T5:57|T4:17|T6:47,T1:146|T3:64,T1:92|T5:123|T6:19,T1:103|T3:59,T5:101"},
+  'cap-and-avoid': {"rules":[{"type":"techMaxJobs","techId":"T3","max":2},{"type":"techAvoidLocation","techId":"T1","location":"Building A"},{"type":"techOut","techId":"T5"}],"metrics":{"before":{"late":6,"criticalLate":2,"unassigned":3,"moved":0,"overtimeHours":1.6},"after":{"late":2,"criticalLate":0,"unassigned":2,"moved":11,"overtimeHours":0.1}},"plan":"WO-4>T2@2026-11-23T07:46:48.000Z WO-5>T2@2026-11-23T10:15:18.000Z WO-8>T3@2026-11-23T08:14:24.000Z WO-1>T6@2026-11-23T08:07:12.000Z WO-9>T4@2026-11-23T07:34:12.000Z WO-2>T3@2026-11-23T10:08:06.000Z WO-10>T6@2026-11-23T09:13:12.000Z WO-17>T1@2026-11-23T07:32:24.000Z WO-19>T6@2026-11-23T10:48:00.000Z WO-7>T2@2026-11-23T12:09:54.000Z WO-6>T6@2026-11-23T12:25:12.000Z WO-13>T1@2026-11-23T09:06:00.000Z WO-15>T6@2026-11-23T14:04:12.000Z WO-14>T4@2026-11-23T08:57:36.000Z WO-18>T4@2026-11-23T10:17:42.000Z WO-20>T1@2026-11-23T11:13:12.000Z WO-12>null@null! WO-16>T4@2026-11-23T12:04:30.000Z WO-11>T1@2026-11-23T12:16:48.000Z WO-3>null@null!","alt":"T4:25,T6:127|T3:100017|T2:3989|T4:11,T2:4004|T2:6,T6:98|T6:70|T3:99993|T3:100005|T2:8,T1:11|T4:16,T6:82|T2:8,T4:14|T3:99993|T2:5,T4:9|||T6:107,T3:99981|T3:95010||T6:63,T3:99981|T3:95010"},
+};
+
+
+const demo = buildDemoDataset([], NOW);
+const compact = (r) => r.jobs.map((j) => `${j.id}>${j.toTechId}@${j.finish}${j.late ? '!' : ''}`).join(' ');
+
+test('demo scenarios: same plans, metrics and alternatives as the slow engine', () => {
+  for (const [name, f] of Object.entries(FROZEN)) {
+    const r = solve(demo, f.rules, NOW);
+    assert.strictEqual(compact(r), f.plan, `${name}: plan changed`);
+    assert.deepStrictEqual(r.metrics, f.metrics, `${name}: metrics changed`);
+    const alts = r.jobs.map((j) => j.alternatives.map((a) => `${a.techId}:${a.extraCost}`));
+    const old = f.alt.split('|').map((s) => (s ? s.split(',') : []));
+    assert.strictEqual(alts.length, old.length, `${name}: job count`);
+    alts.forEach((list, i) => {
+      assert.deepStrictEqual(list.map((x) => x.split(':')[0]), old[i].map((x) => x.split(':')[0]), `${name}: alternatives of job ${i} changed`);
+      list.forEach((x, k) => assert(Math.abs(Number(x.split(':')[1]) - Number(old[i][k].split(':')[1])) <= 1, `${name}: extraCost of job ${i} changed`));
+    });
+  }
+});
+
+test('stats: honest, deterministic, no clock; 3-argument call still works', () => {
+  const a = solve(demo, [{ type: 'techOut', techId: 'T2' }], NOW);
+  const b = solve(demo, [{ type: 'techOut', techId: 'T2' }], NOW, {});
+  assert.deepStrictEqual(a, b, 'solving twice must give the same result, stats included');
+  assert.deepStrictEqual(Object.keys(a.stats).sort(), ['eligiblePairs', 'jobs', 'mode', 'optionsChecked', 'people', 'planCost', 'rounds']);
+  assert.strictEqual(a.stats.mode, 'exact');
+  assert.strictEqual(a.stats.people, demo.technicians.length);
+  assert.strictEqual(a.stats.jobs, a.jobs.length);
+  assert(a.stats.optionsChecked > a.stats.jobs, 'at least one option per job');
+  assert(a.stats.eligiblePairs > 0 && a.stats.eligiblePairs <= a.stats.people * a.stats.jobs);
+  assert(a.stats.rounds >= 1);
+  // more people out = fewer eligible pairs
+  const c = solve(demo, [{ type: 'techOut', techId: 'T2' }, { type: 'techOut', techId: 'T3' }], NOW);
+  assert(c.stats.eligiblePairs < a.stats.eligiblePairs);
+  // nothing in the result looks like a time measurement
+  assert(!JSON.stringify(a.stats).match(/ms|time|elapsed/i));
+});
+
+test('36 people / 120 jobs: hard rules hold, deterministic, fast', () => {
+  const ds = makeBigSite(6);
+  assert.strictEqual(ds.technicians.length, 36);
+  const ids = ds.technicians.map((t) => t.id);
+  const rules = [
+    { type: 'techOut', techId: ids[1] },
+    { type: 'techOut', techId: ids[8] },
+    { type: 'techAvailableFrom', techId: ids[3], at: new Date(BIG_NOW + 3 * 3600e3).toISOString() },
+    { type: 'techLeavesAt', techId: ids[14], at: new Date(BIG_NOW + 2 * 3600e3).toISOString() },
+    { type: 'techMaxJobs', techId: ids[20], max: 2 },
+    { type: 'techAvoidLocation', techId: ids[25], location: ds.technicians[25].location },
+    { type: 'machineDown', machineId: ds.machines[4].id },
+    { type: 'machineDown', machineId: ds.machines[40].id },
+  ];
+  const t0 = performance.now();
+  const res = solve(ds, rules, BIG_NOW);
+  const ms = Math.round(performance.now() - t0);
+  console.log(`      36 people / ${res.jobs.length} jobs: ${ms} ms, ${res.stats.optionsChecked} options, mode ${res.stats.mode}`);
+  assertHardRules(ds, rules, res, BIG_NOW);
+  assert.strictEqual(res.stats.mode, 'exact');
+  assert(res.stats.optionsChecked > 0);
+  assert(res.metrics.after.late <= res.metrics.before.late);
+  assert(ms < 1500, `took ${ms} ms`);
+  const again = solve(ds, rules, BIG_NOW);
+  assert.deepStrictEqual(again, res, 'not deterministic');
+  assert.strictEqual(again.stats.optionsChecked, res.stats.optionsChecked, 'optionsChecked not stable');
+});
+
+test('repair mode: hard rules hold in 120 random seeded scenarios', () => {
+  for (let seed = 1; seed <= 120; seed++) {
+    const r = rng(seed * 104729);
+    const ds = makeDataset({ seed, techs: 2 + Math.floor(r() * 10), machines: 4 + Math.floor(r() * 10), jobs: Math.floor(r() * 40), history: Math.floor(r() * 80) });
+    const rules = [];
+    const pick = (xs) => xs[Math.floor(r() * xs.length)];
+    for (let i = 0, n = Math.floor(r() * 6); i < n; i++) {
+      const techId = pick(ds.technicians).id;
+      switch (Math.floor(r() * 4)) {
+        case 0: rules.push({ type: 'techOut', techId }); break;
+        case 1: rules.push({ type: 'techMaxJobs', techId, max: Math.floor(r() * 4) }); break;
+        case 2: rules.push({ type: 'techLeavesAt', techId, at: new Date(NOW + (1 + r() * 8) * 3600e3).toISOString() }); break;
+        default: rules.push({ type: 'machineDown', machineId: pick(ds.machines).id });
+      }
+    }
+    try {
+      const res = solve(ds, rules, NOW, { mode: 'repair' });
+      assert.strictEqual(res.stats.mode, 'repair');
+      assertHardRules(ds, rules, res);
+      assert.deepStrictEqual(solve(ds, rules, NOW, { mode: 'repair' }), res, 'not deterministic');
+    } catch (e) {
+      e.message = `seed ${seed}: ${e.message}\nrules: ${JSON.stringify(rules)}`;
+      throw e;
+    }
+  }
+});
+
+test('auto mode switches to repair for big problems; forced modes are honoured', () => {
+  const small = makeBigSite(2);
+  assert.strictEqual(solve(small, [], BIG_NOW).stats.mode, 'exact');
+  assert.strictEqual(solve(small, [], BIG_NOW, { mode: 'repair' }).stats.mode, 'repair');
+  assert.strictEqual(solve(small, [], BIG_NOW, { mode: 'auto' }).stats.mode, 'exact');
+  assert.strictEqual(solve(small, [], BIG_NOW, { mode: 'nonsense' }).stats.mode, 'exact');
+  const k = Math.ceil(REPAIR_FROM_JOBS / 20);
+  const big = makeBigSite(k);
+  const rules = someoneOutRules(big);
+  const res = solve(big, rules, BIG_NOW);
+  assert.strictEqual(res.stats.mode, 'repair');
+  assertHardRules(big, rules, res, BIG_NOW);
+  assert.strictEqual(res.metrics.after.late, 0);
+  assert.strictEqual(res.metrics.after.unassigned, 0);
+});
+
+test('repair mode keeps quality close to the exact search on a mid-size site', () => {
+  const ds = makeDataset({ seed: 7, techs: 100, machines: 100, jobs: 340, history: 800 });
+  ds.workOrders.forEach((w) => { w.status = 'open'; });
+  const rules = ds.technicians.filter((_, i) => i % 10 === 1).map((t) => ({ type: 'techOut', techId: t.id }));
+  const exact = solve(ds, rules, NOW, { mode: 'exact' });
+  const repair = solve(ds, rules, NOW, { mode: 'repair' });
+  console.log(`      plan cost exact ${exact.stats.planCost} / repair ${repair.stats.planCost}; late ${exact.metrics.after.late} / ${repair.metrics.after.late}; options ${exact.stats.optionsChecked} / ${repair.stats.optionsChecked}`);
+  assertHardRules(ds, rules, repair);
+  assert(repair.stats.optionsChecked < exact.stats.optionsChecked, 'repair should check fewer options');
+  assert(repair.metrics.after.unassigned <= exact.metrics.after.unassigned);
+  assert(repair.metrics.after.criticalLate <= exact.metrics.after.criticalLate + 1);
+  assert(repair.metrics.after.late <= exact.metrics.after.late + 3);
+  assert(repair.stats.planCost <= exact.stats.planCost + 0.15 * Math.abs(exact.stats.planCost), 'repair plan is much worse than exact');
+});
+
+done('engine speed tests');

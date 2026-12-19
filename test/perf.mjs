@@ -1,11 +1,23 @@
-import { buildDemoDataset } from '../src/data/seed.js';
+// Small benchmark for the engine (run: node test/perf.mjs, or node test/perf.mjs --big to add 1000 people).
+// Each row solves a copy of the demo site with 5% of the people out, including the explanations.
+// Times are measured here, outside the engine (the engine itself has no clock).
+import { makeBigSite, someoneOutRules, BIG_NOW } from './big-site.mjs';
 import { solve } from '../src/engine/solver.js';
-const now = Date.now();
-const ds = buildDemoDataset([], now);
-ds.teamContext = { byTech: Object.fromEntries(ds.technicians.map(t => [t.id, { outsideHours: 3, teams: [] }])) };
-const out = [{type:'techOut',techId:'T1'},{type:'techOut',techId:'T2'}];
-for (const id of ['T3','T4','T5','T6']) {
-  const d = new Date(now + 2*3600e3); d.setMinutes(d.getMinutes()<30?0:30,0,0);
-  const t = Date.now(); const r = solve(ds, [...out, {type:'techAvailableFrom',techId:id,at:d.toISOString()}], now);
-  console.log(id, Date.now()-t, 'ms', r.metrics.after.late);
+
+// [copies of the demo site]: 6 people and 20 jobs each
+const sizes = [1, 2, 6, 17, 50];
+if (process.argv.includes('--big')) sizes.push(167);
+
+console.log('people  jobs      ms  optionsChecked  rounds  mode    late(before->after)');
+for (const k of sizes) {
+  const ds = makeBigSite(k);
+  const rules = someoneOutRules(ds);
+  const t0 = performance.now();
+  const r = solve(ds, rules, BIG_NOW);
+  const ms = Math.round(performance.now() - t0);
+  const { people, jobs, optionsChecked, rounds, mode } = r.stats;
+  const m = r.metrics;
+  console.log(
+    `${String(people).padStart(6)} ${String(jobs).padStart(5)} ${String(ms).padStart(7)} ${String(optionsChecked).padStart(15)} ${String(rounds).padStart(7)}  ${mode.padEnd(7)} ${m.before.late} -> ${m.after.late}`
+  );
 }
