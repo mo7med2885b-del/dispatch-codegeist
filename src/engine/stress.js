@@ -64,7 +64,8 @@ function rate(after, moved, openJobs) {
  * @returns {Object} { ...scenario, metrics, flags, movedCount, optionsChecked, severity, verdict }
  */
 export function runStressScenario(dataset, scenario, now = Date.now()) {
-  const res = solve(dataset, scenario.rules, now);
+  // verify: false = skip the verification pass (the stress test runs hundreds of solves; the main plan is the one that is verified)
+  const res = solve(dataset, scenario.rules, now, { verify: false });
   const movedCount = res.moves.length;
   const { severity, verdict } = rate(res.metrics.after, movedCount, res.jobs.length);
   return {

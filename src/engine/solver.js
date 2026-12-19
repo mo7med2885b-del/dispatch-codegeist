@@ -88,6 +88,13 @@ const SWAP_PARTNERS = 15; // repair mode: how many other technicians to try swap
  */
 export const REPAIR_FROM_JOBS = 1200;
 
+/**
+ * The verification pass (stats.certificate) runs in exact mode when people x jobs is at most this.
+ * It looks at every single move and every swap once more, so its cost grows like jobs squared.
+ * `opts.verify = true` forces it, `opts.verify = false` turns it off.
+ */
+export const VERIFY_MAX_SIZE = 20000;
+
 /** Order jobs are worked in: critical first, then earliest SLA, then id. */
 function jobOrder(a, b) {
   return (
@@ -533,6 +540,99 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
     for (const ji of uncovered) place(ji);
   }
 
+  /**
+   * Verification pass: from the plan we ended with, look at EVERY single move (each job to every
+   * other eligible technician who has room) and EVERY swap (each pair of jobs on different technicians
+   * who can both do the other's job), priced with the same price() as the search. If one lowers the
+   * cost it is applied and the pass is repeated. The plan we return is the one where a full pass found
+   * nothing. This does not use the search's pending/memo helpers, so it is an independent check.
+   * Counts are those of the last (clean) pass, i.e. what the returned plan was verified against.
+   */
+  function verifyPlan() {
+    const emit = (kind, ji, ti, jb, delta, pass) => {
+      if (onPrice) onPrice({ kind, jobId: jobs[ji].id, techId: techs[ti].id, otherJobId: jb >= 0 ? jobs[jb].id : null, delta, version: planVersion, round: rounds + 1 + pass });
+    };
+    let extraRounds = 0;
+    for (let pass = 0; pass <= MAX_ROUNDS; pass++) {
+      let moves = 0;
+      let swaps = 0;
+      let improved = false;
+      for (let ji = 0; ji < J; ji++) {
+        for (const ti of el[ji]) {
+          const from = owner[ji];
+          if (from === ti || !hasRoom(ti)) continue;
+          moves++;
+          const newB = price(ti, addJob(lists[ti], ji));
+          const lateB = side.late;
+          let delta;
+          let newA = 0;
+          let lateA = 0;
+          if (from >= 0) {
+            newA = price(from, removeJob(lists[from], ji));
+            lateA = side.late;
+            delta = newA + newB - cost[from] - cost[ti];
+          } else delta = newB - cost[ti] - unCost[ji];
+          emit('verifyMove', ji, ti, -1, delta, pass);
+          if (delta < -MIN_GAIN) {
+            if (from >= 0) {
+              lists[from] = removeJob(lists[from], ji);
+              cost[from] = newA;
+              lateOf[from] = lateA;
+            }
+            lists[ti] = addJob(lists[ti], ji);
+            cost[ti] = newB;
+            lateOf[ti] = lateB;
+            owner[ji] = ti;
+            planVersion++;
+            improved = true;
+          }
+        }
+      }
+      for (let a = 0; a < J; a++) {
+        for (let b = a + 1; b < J; b++) {
+          const ta = owner[a];
+          const tb = owner[b];
+          if (ta < 0 || tb < 0 || ta === tb) continue;
+          if (!elig[a * T + tb] || !elig[b * T + ta]) continue;
+          swaps++;
+          const listA = addJob(removeJob(lists[ta], a), b);
+          const newA = price(ta, listA);
+          const lateA = side.late;
+          const listB = addJob(removeJob(lists[tb], b), a);
+          const newB = price(tb, listB);
+          const lateB = side.late;
+          const delta = newA + newB - cost[ta] - cost[tb];
+          emit('verifySwap', a, ta, b, delta, pass);
+          if (delta < -MIN_GAIN) {
+            lists[ta] = listA;
+            cost[ta] = newA;
+            lateOf[ta] = lateA;
+            lists[tb] = listB;
+            cost[tb] = newB;
+            lateOf[tb] = lateB;
+            owner[a] = tb;
+            owner[b] = ta;
+            planVersion++;
+            improved = true;
+          }
+        }
+      }
+      if (!improved) {
+        return {
+          verified: true,
+          kind: 'no single move or swap lowers the cost',
+          movesChecked: moves,
+          swapsChecked: swaps,
+          checked: moves + swaps,
+          extraRounds,
+        };
+      }
+      extraRounds++;
+    }
+    // Safety limit reached: the plan kept improving. Report that honestly.
+    return { verified: false, kind: 'no single move or swap lowers the cost', movesChecked: 0, swapsChecked: 0, checked: 0, extraRounds };
+  }
+
   /** Total cost of the plan in the plan state (all technicians, plus jobs nobody does). */
   function planTotal() {
     let sum = 0;
@@ -568,6 +668,14 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
     warmStart();
     repairSearch();
   }
+  // ---- Verify the plan we ended with (exact mode only, and only when the site is not too big).
+  let certificate = null;
+  let certificateSkipped = null;
+  if (opts && opts.verify === false) certificateSkipped = 'off';
+  else if (mode !== 'exact') certificateSkipped = 'repair mode';
+  else if (!(opts && opts.verify === true) && T * J > VERIFY_MAX_SIZE) certificateSkipped = 'site too big';
+  else certificate = verifyPlan();
+
   // ---- Final timing of the chosen plan.
   const afterOut = { timing: new Array(J), load: new Array(T) };
   let planCost = 0;
@@ -672,6 +780,6 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
     techLoads: techs.map((t, ti) => ({ techId: t.id, name: t.name, available: t.available, ...afterOut.load[ti] })),
     flags,
     // Counted inside the engine, no clock: the same input always gives the same numbers.
-    stats: { optionsChecked: options.placements + options.moves + options.swaps + options.explained, options, rounds, mode, people: T, jobs: J, eligiblePairs, planCost: Math.round(planCost * 100) / 100 },
+    stats: { optionsChecked: options.placements + options.moves + options.swaps + options.explained, options, rounds, mode, people: T, jobs: J, eligiblePairs, planCost: Math.round(planCost * 100) / 100, certificate, certificateSkipped },
   };
 }
