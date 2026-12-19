@@ -44,7 +44,7 @@ modules:
       name: Dispatch overview
       function: overview
       actionVerb: GET
-      description: Lists technicians (with certifications), machines, saved what-if scenarios and today's late-job numbers for the maintenance service space. Call this first to learn exact technician and machine names and scenario ids.
+      description: Lists technicians (with certifications), machines, saved what-if scenarios, today's late-job numbers and the planning goals (balanced is the default) for the maintenance service space. Call this first to learn exact technician and machine names, scenario ids and goals.
       inputs:
         space:
           title: Service space key
@@ -55,7 +55,7 @@ modules:
       name: Simulate what-if
       function: simulate
       actionVerb: CREATE
-      description: Creates a what-if scenario (a branch of the scenario tree) and returns the engine's best plan for it - late jobs before and after, jobs moved with reasons, and warnings. Use exact names from the overview.
+      description: Creates a what-if scenario (a branch of the scenario tree) and returns the best plan the engine found for it - late jobs before and after, jobs moved with reasons, and warnings - plus how many options were checked, whether the plan was verified, and the plans for each goal side by side (choices, with one marked recommended). Use exact names from the overview.
       inputs:
         techniciansOut:
           title: Technicians out
@@ -97,6 +97,11 @@ modules:
           type: string
           required: false
           description: Short name for this what-if.
+        goal:
+          title: Goal
+          type: string
+          required: false
+          description: 'What the plan should favour: balanced (default), fewest-changes, least-overtime or best-match. The overview lists them with a short description.'
         space:
           title: Service space key
           type: string
@@ -106,7 +111,7 @@ modules:
       name: Explain an assignment
       function: explain
       actionVerb: GET
-      description: Explains why a work order is assigned to a technician in a scenario, with the next-best alternatives and their trade-offs.
+      description: Explains why a work order is assigned to a technician in a scenario, with the runner-up technician, how much worse the plan would be with them, and how many options were checked.
       inputs:
         workOrder:
           title: Work order
@@ -118,6 +123,11 @@ modules:
           type: string
           required: false
           description: Scenario id or name. Default is "Today".
+        goal:
+          title: Goal
+          type: string
+          required: false
+          description: 'What the plan should favour: balanced (default), fewest-changes, least-overtime or best-match. The overview lists them with a short description.'
         space:
           title: Service space key
           type: string
@@ -127,13 +137,18 @@ modules:
       name: Execute dispatch plan
       function: execute
       actionVerb: UPDATE
-      description: Applies a scenario's plan in Jira - creates tickets for simulated breakdowns, reassigns moved work orders and comments the reason on each. Only run after the user explicitly approves.
+      description: Applies a scenario's plan in Jira - creates tickets for simulated breakdowns, reassigns moved work orders and comments the reason on each, with how many options were checked and whether the plan was verified. Optional goal picks which plan to apply. Only run after the user explicitly approves.
       inputs:
         scenario:
           title: Scenario
           type: string
           required: true
           description: Id or name of the scenario to execute ("Today" to apply the current plan).
+        goal:
+          title: Goal
+          type: string
+          required: false
+          description: 'What the plan should favour: balanced (default), fewest-changes, least-overtime or best-match. The overview lists them with a short description.'
         space:
           title: Service space key
           type: string

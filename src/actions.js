@@ -174,6 +174,25 @@ const compactPlan = (plan, ds) => {
   };
 };
 
+/** What the engine did for this plan, in three numbers: the goal, the options checked, and whether the check passed. */
+const evidenceOf = (plan, goal) => {
+  const e = service.evidenceOf(plan, goal);
+  return { optionsChecked: e.optionsChecked, verified: e.certificate, goal: e.goal };
+};
+
+/** The goals side by side in plain numbers, so the agent can offer 2 to 4 choices. */
+const choicesOf = (comparison) => comparison.options.map((o) => ({
+  goal: o.goal,
+  label: o.label,
+  short: o.short,
+  late: o.headline.late,
+  criticalLate: o.headline.criticalLate,
+  moved: o.headline.moved,
+  overtimeHours: o.headline.overtimeHours,
+  sameAsOther: o.sameAsOther, // the goal whose plan is exactly the same, or null
+  recommended: o.goal === comparison.recommended,
+}));
+
 /** Every failure becomes one readable sentence. Raw programming errors are logged, not shown. */
 const fail = (e) => {
   const msg = e && e.message ? String(e.message) : String(e);
@@ -208,6 +227,9 @@ export async function overview(payload = {}) {
       machines: state.machines.map((m) => ({ id: m.id, name: m.name, type: m.type, criticality: m.criticality, site: m.location })),
       scenarios: state.nodes.map((n) => ({ id: n.id, label: n.label, parent: n.parentId, changes: n.ruleLabels, lateBefore: n.metrics.before.late, lateAfter: n.metrics.after.late, jobsMoved: n.metrics.after.moved })),
       openWorkOrders: state.openWorkOrders,
+      // The goals a plan can be made for. Pass one as `goal` to Simulate or Execute; without it the default is used.
+      goals: service.listGoals(),
+      defaultGoal: service.DEFAULT_GOAL,
       lastExecution: state.lastExecution,
     };
   } catch (e) { return fail(e); }
@@ -219,6 +241,7 @@ export async function simulate(payload = {}) {
     payload = payload || {};
     const projectKey = await projectFor(payload);
     const ds = await service.requireDataset(projectKey);
+    service.resolveGoal(payload.goal); // a bad goal is refused before a scenario is created
     const asked = ['techniciansOut', 'arrivals', 'departures', 'machinesDown', 'avoidLocations', 'maxJobs'].some((f) => list(payload[f]).length);
     if (!asked) {
       return { ok: false, error: `Give at least one change: techniciansOut, arrivals, departures, machinesDown, avoidLocations or maxJobs. Technicians: ${ds.technicians.map((t) => t.name).join(', ')}. Machines: ${ds.machines.map((m) => m.name).join(', ')}.` };
@@ -235,13 +258,17 @@ export async function simulate(payload = {}) {
     const dropped = await service.makeRoomForAiScenario(projectKey, parent);
     if (dropped) notes.push(`removed the oldest assistant what-if "${dropped}" to make room`);
     const node = await service.createScenario(projectKey, { parentId: parent, label: clean(payload.label) || undefined, rules: parsed.rules, timeZone, createdBy: 'rovo' });
-    const plan = await service.runScenario(projectKey, node.id, { timeZone });
+    // One engine call: the plan for the chosen goal and all goals side by side.
+    const { goal, plan, comparison } = await service.compareScenario(projectKey, node.id, { timeZone, goal: payload.goal });
     notes.push(...parsed.notes);
+    const evidence = evidenceOf(plan, goal);
     return {
       ok: true,
-      summary: `"${node.label}": ${planLine(plan.metrics)}.${notes.length ? ` Note: ${notes.join('; ')}.` : ''}`,
+      summary: `"${node.label}": ${planLine(plan.metrics)} (goal: ${goal.label}; ${num(evidence.optionsChecked)} options checked).${notes.length ? ` Note: ${notes.join('; ')}.` : ''}`,
       createdScenarioId: node.id,
       ...compactPlan(plan, ds),
+      evidence,
+      choices: choicesOf(comparison),
     };
   } catch (e) { return fail(e); }
 }
@@ -254,7 +281,8 @@ export async function explain(payload = {}) {
     const ds = await service.requireDataset(projectKey);
     const ask = clean(payload.workOrder);
     if (!ask) return { ok: false, error: 'Tell me which work order to explain: a key like FAC-12 or a machine name. Call the overview to see them.' };
-    const plan = await service.runScenario(projectKey, payload.scenario);
+    const goal = service.resolveGoal(payload.goal);
+    const plan = await service.runScenario(projectKey, payload.scenario, { goal: goal.id });
     const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
     let hits = plan.jobs.filter((j) => same(j.id, ask));
     if (!hits.length && /^\d+$/.test(ask)) hits = plan.jobs.filter((j) => String(j.id).toLowerCase().endsWith(`-${ask}`));
@@ -267,11 +295,20 @@ export async function explain(payload = {}) {
     if (hits.length > 1) return { ok: false, error: `Several work orders match "${ask}": ${hits.map((j) => j.id).join(', ')}. Name one of them.` };
     const job = hits[0];
     const name = (id) => { const t = id && ds.technicians.find((x) => x.id === id); return t ? t.name : null; };
+    // The runner-up: the next-best eligible technician and what choosing them instead would cost.
+    const alt = job.toTechId && job.alternatives && job.alternatives[0] ? job.alternatives[0] : null;
+    const runnerUp = alt ? { name: alt.name, extraCost: alt.extraCost, jobWouldBeLate: !!alt.late, finish: alt.finish } : null;
+    const evidence = evidenceOf(plan, goal);
+    const runnerUpText = !job.toTechId ? '' : !alt
+      ? ' Nobody else is eligible for this job.'
+      : ` Runner-up: ${alt.name}${alt.extraCost > 0 ? `, which would make the whole plan about ${num(alt.extraCost)} cost points worse` : ', at the same plan cost'}${alt.late ? ' (the job would finish late)' : ''}.`;
     return {
       ok: true,
-      summary: `${job.id} (${job.machineName}) ${job.toTechId ? `goes to ${name(job.toTechId)}` : 'has no eligible technician'}: ${job.reason}.`,
+      summary: `${job.id} (${job.machineName}) ${job.toTechId ? `goes to ${name(job.toTechId)}` : 'has no eligible technician'}: ${job.reason}.${runnerUpText} ${num(evidence.optionsChecked)} options checked for this scenario (goal: ${goal.label}).`,
       scenario: plan.scenario,
       workOrder: { ...job, from: name(job.fromTechId), to: name(job.toTechId) },
+      runnerUp,
+      evidence,
     };
   } catch (e) { return fail(e); }
 }
