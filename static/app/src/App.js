@@ -29,7 +29,10 @@ export default function App() {
   const [fatal, setFatal] = useState(null);
   const [aiText, setAiText] = useState('');
   const [confirmUndo, setConfirmUndo] = useState(false);
+  const [seedProg, setSeedProg] = useState(null); // { created, total } while the demo data is loading
   const toastTimer = useRef(null);
+  const mounted = useRef(true);
+  useEffect(() => () => { mounted.current = false; }, []);
 
   const notify = (kind, text, ms = 4500) => {
     setToast({ kind, text });
@@ -43,6 +46,7 @@ export default function App() {
     if (s.ready) setNodes(s.nodes.map(({ id, parentId, label, rules, createdBy, createdAt }) => ({ id, parentId, label, rules, createdBy, createdAt })));
     setNow(Date.now());
     setServer(s);
+    return s;
   }, []);
 
   useEffect(() => { load().catch((e) => setFatal(e.message)); }, [load]);
@@ -90,14 +94,41 @@ export default function App() {
   if (!server) return <div className="app"><Header /><Skeleton /></div>;
 
   if (!server.ready) {
+    // Creating the tickets takes several calls (the backend works in short steps and saves its
+    // progress). Keep calling until it says `done`. If a step fails, the same button resumes.
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const seed = async () => {
       setBusy(true);
+      setSeedProg((p) => p || (server.seeding ? { created: server.seeding.created, total: server.seeding.total } : { created: 0, total: 0 }));
       try {
-        const r = await call('seedDemo');
+        let r = null;
+        for (let guard = 0; guard < 200 && mounted.current; guard++) {
+          r = await call('seedDemo');
+          if (r.done) break;
+          setSeedProg({ created: r.created, total: r.total });
+          if (r.busy) {
+            // Someone else (another tab or person) is loading: wait, then look at the saved state.
+            await wait(2500);
+            const s = await load();
+            if (s.ready) { r = { done: true }; break; }
+            if (s.seeding) setSeedProg({ created: s.seeding.created, total: s.seeding.total });
+          } else {
+            await wait(300);
+          }
+        }
         await load();
-        notify('success', `Loaded ${r.created} work orders and ${r.technicians} technicians (${r.mappedToUsers} mapped to people on this site).`);
-      } catch (e) { notify('error', e.message, 0); } finally { setBusy(false); }
+        if (r && r.done && r.technicians) notify('success', `Loaded ${r.created} work orders and ${r.technicians} technicians (${r.mappedToUsers} linked to people on this site).`);
+        else if (r && r.done) notify('success', 'The demo data is loaded.');
+      } catch (e) {
+        // Progress is saved on the server: show how far it got and let the user press the button again.
+        const s = await load().catch(() => null);
+        if (s && s.ready) return; // finished by someone else in the meantime
+        notify('error', `${e.message} Loading stopped. Press the button again to continue where it stopped.`, 0);
+      } finally { if (mounted.current) { setBusy(false); setSeedProg(null); } }
     };
+    const resume = !busy && server.seeding && server.seeding.created > 0 ? server.seeding : null;
+    const prog = seedProg && seedProg.total ? seedProg : resume;
+    const pct = prog && prog.total ? Math.min(100, Math.round((prog.created / prog.total) * 100)) : 0;
     return (
       <div className="app">
         <Header />
@@ -106,16 +137,26 @@ export default function App() {
           <p>When someone is out or a machine fails, Dispatch re-plans every open work order using your team's context (certifications, workload, SLA deadlines, repair history and Teamwork Graph). Then it applies the plan in Jira after you approve.</p>
           <div className="onboard-grid">
             <div><strong>~120</strong><span>work orders created as tickets in this space</span></div>
-            <div><strong>36</strong><span>technicians mapped to people on this site</span></div>
+            <div><strong>36</strong><span>technicians, linked to people on this site where possible</span></div>
             <div><strong>42</strong><span>machines at 12 customer sites, with repair history</span></div>
           </div>
-          <button className="btn primary lg" disabled={busy} onClick={seed}>{busy && <span className="spinner" />}{busy ? 'Creating work orders…' : 'Load demo maintenance data'}</button>
+          {(busy || prog) && (
+            <div className="seed-progress" role="progressbar" aria-valuemin={0} aria-valuemax={prog ? prog.total : 100} aria-valuenow={prog ? prog.created : 0}>
+              <div className="seed-track"><div className={`seed-fill ${prog ? '' : 'indeterminate'}`} style={prog ? { width: `${pct}%` } : undefined} /></div>
+              <div className="seed-label">
+                {busy ? (prog ? `Creating work orders ${prog.created} / ${prog.total}` : 'Starting…') : `Paused at ${prog.created} / ${prog.total} work orders. Press the button to continue.`}
+              </div>
+            </div>
+          )}
+          <button className="btn primary lg" disabled={busy} onClick={seed}>
+            {busy && <span className="spinner" />}{busy ? 'Creating work orders…' : resume ? 'Continue loading demo data' : 'Load demo maintenance data'}
+          </button>
+          {busy && <div className="muted" style={{ marginTop: 10 }}>This creates real tickets in Jira, in a few steps. Keep this page open.</div>}
         </div>
         <Toast toast={toast} onClose={() => setToast(null)} />
       </div>
     );
   }
-
   if (!selected || !plan) return <div className="app"><Header /><Skeleton /></div>;
   const root = nodes[0];
   const fmt = (iso) => fmtTime(iso);
