@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { fmtTime } from './api';
+import { OptionsInfo } from './Info';
 
 const HOUR = 3600 * 1000;
 const initials = (name) => name.split(/\s+/).map((p) => p[0]).join('').slice(0, 2).toUpperCase();
@@ -197,7 +198,7 @@ const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 function ProofChip({ stats, solveMs, onStress }) {
   const s = stats && typeof stats === 'object' ? stats : {};
   const bits = [];
-  if (isNum(s.optionsChecked)) bits.push(<span key="o"><b>{s.optionsChecked.toLocaleString('en-US')}</b> options checked</span>);
+  if (isNum(s.optionsChecked)) bits.push(<span key="o"><b>{s.optionsChecked.toLocaleString('en-US')}</b> options checked<OptionsInfo /></span>);
   if (isNum(s.people) && isNum(s.jobs)) bits.push(<span key="p"><b>{s.people}</b> people, <b>{s.jobs}</b> jobs</span>);
   if (isNum(solveMs)) bits.push(<span key="t">solved in <b>{solveMs < 10 ? solveMs.toFixed(1) : Math.round(solveMs)} ms</b></span>);
   if (!bits.length && !onStress) return null;

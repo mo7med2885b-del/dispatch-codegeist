@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { prefersReducedMotion } from './TreeCommon';
+import { OptionsInfo } from './Info';
 
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 
@@ -67,8 +68,8 @@ export function EngineProof({ node }) {
         Engine proof
       </span>
       {items.map((i) => (
-        <span key={i.key} className={`tree-proof-item ${i.hero ? 'big' : ''}`} aria-hidden="true">
-          <strong><CountUp value={i.value} /></strong> {i.label}
+        <span key={i.key} className={`tree-proof-item ${i.hero ? 'big' : ''}`}>
+          <strong><CountUp value={i.value} /></strong> {i.label}{i.hero && <OptionsInfo />}
         </span>
       ))}
       {ms !== null && <span className="tree-proof-item" aria-hidden="true" title="Measured in this browser"><strong>{fmtMs(ms)}</strong> to solve</span>}

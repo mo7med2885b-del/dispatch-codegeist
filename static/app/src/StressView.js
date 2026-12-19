@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { prefersReducedMotion } from './TreeCommon';
+import { OptionsInfo } from './Info';
 import './stress.css';
 
 const plural = (n, one, many) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many || `${one}s`}`;
@@ -250,7 +251,7 @@ export function StressPanel({ stress, dataset, api }) {
           </div>
         </div>
         <div className="sx-counters" aria-live="off">
-          <div className="sx-counter big"><span className="sx-num">{options.toLocaleString('en-US')}</span><span className="sx-cap">options checked</span></div>
+          <div className="sx-counter big"><span className="sx-num">{options.toLocaleString('en-US')}</span><span className="sx-cap">options checked<OptionsInfo /></span></div>
           <div className="sx-counter"><span className="sx-num">{doneCount}<small> / {total}</small></span><span className="sx-cap">scenarios</span></div>
           <div className="sx-counter"><span className="sx-num">{run ? fmtSeconds(elapsed) : '–'}</span><span className="sx-cap">elapsed</span></div>
         </div>
