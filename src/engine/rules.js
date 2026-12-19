@@ -4,7 +4,7 @@
  *   { type: 'techOut', techId }                      technician is out all day
  *   { type: 'techAvailableFrom', techId, at }        technician arrives late (ISO time)
  *   { type: 'techLeavesAt', techId, at }             technician leaves early (ISO time)
- *   { type: 'techAvoidLocation', techId, location }  technician can't go to that building
+ *   { type: 'techAvoidLocation', techId, location }  technician can't go to that site
  *   { type: 'techMaxJobs', techId, max }             cap on how many jobs a technician gets
  *   { type: 'machineDown', machineId }               machine fails -> a new urgent repair job
  *

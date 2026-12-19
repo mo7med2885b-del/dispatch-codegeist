@@ -137,14 +137,14 @@ export function parseRules(ds, payload, timeZone) {
     const m = machine(name);
     if (m) rules.push({ type: 'machineDown', machineId: m.id });
   }
-  // "Sara: Building B"
+  // "Sara: Cold Store"
   for (const pair of list(payload.avoidLocations)) {
     const { who, when: where } = splitNameAndValue(pair);
     const t = tech(who);
     if (!t) continue;
     const loc = service.normalizeLocation(ds, where);
     if (loc) rules.push({ type: 'techAvoidLocation', techId: t.id, location: loc });
-    else problems.push(`building "${where}" for ${t.name} not found (buildings: ${service.buildingsOf(ds).join(', ')})`);
+    else problems.push(`site "${where}" for ${t.name} not found (sites: ${service.sitesOf(ds).join(', ')})`);
   }
   // "Ali: 3"
   for (const pair of list(payload.maxJobs)) {
@@ -198,14 +198,14 @@ export async function overview(payload = {}) {
       technicians: state.technicians.map((t) => {
         const tc = (state.teamContext && state.teamContext.byTech && state.teamContext.byTech[t.id]) || null;
         return {
-          id: t.id, name: t.name, certifiedFor: t.certs, homeBuilding: t.location,
+          id: t.id, name: t.name, certifiedFor: t.certs, homeSite: t.location,
           // Teamwork Graph context
           teams: tc ? tc.teams : [],
           openWorkInOtherSpaces: tc ? tc.outsideOpenItems : null,
         };
       }),
       teamworkGraph: state.teamContext ? { connected: !!state.teamContext.ok, fetchedAt: state.teamContext.fetchedAt, note: state.teamContext.error || null } : null,
-      machines: state.machines.map((m) => ({ id: m.id, name: m.name, type: m.type, criticality: m.criticality, building: m.location })),
+      machines: state.machines.map((m) => ({ id: m.id, name: m.name, type: m.type, criticality: m.criticality, site: m.location })),
       scenarios: state.nodes.map((n) => ({ id: n.id, label: n.label, parent: n.parentId, changes: n.ruleLabels, lateBefore: n.metrics.before.late, lateAfter: n.metrics.after.late, jobsMoved: n.metrics.after.moved })),
       openWorkOrders: state.openWorkOrders,
       lastExecution: state.lastExecution,

@@ -31,7 +31,7 @@ import { applyRules } from './rules.js';
 
 const HOUR = 3600 * 1000;
 const CRIT_RANK = { critical: 3, high: 2, normal: 1 };
-const TRAVEL_HOURS = 0.5; // moving between buildings costs time
+const TRAVEL_HOURS = 0.5; // moving between sites costs time
 
 // Cost weights: a late critical job is far worse than anything else.
 // `moved` is 50 (it was 12): the best experience match is worth at most 25 x 2 = 50, so a job
@@ -589,7 +589,7 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
   techs.forEach((t, ti) => {
     const l = afterOut.load[ti];
     if (l.overtime > 0) flags.push(`${t.name} would work ${l.overtime}h over the shift`);
-    if (l.locations >= 3) flags.push(`${t.name} has jobs in ${l.locations} different buildings`);
+    if (l.locations >= 3) flags.push(`${t.name} has jobs in ${l.locations} different sites`);
   });
   for (const j of outJobs) {
     if (!j.toTechId) flags.push(`${j.id} (${j.machineName}) has no eligible technician`);

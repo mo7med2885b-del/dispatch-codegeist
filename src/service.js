@@ -341,12 +341,12 @@ export async function seedDemo(projectKey, opts = {}) {
 const CRITICALITY = ['critical', 'high', 'normal'];
 
 /**
- * Setup: edit technicians (certifications, home building, shift length, linked
- * Jira user), machines (criticality, building) and the SLA source. Validated here.
+ * Setup: edit technicians (certifications, home site, shift length, linked
+ * Jira user), machines (criticality, site) and the SLA source. Validated here.
  */
 export async function updateSetup(projectKey, { technicians, machines, settings }) {
   const ds = await requireDataset(projectKey);
-  const buildings = [...new Set(ds.machines.map((m) => m.location))];
+  const sites = [...new Set(ds.machines.map((m) => m.location))];
   // Certifications are machine types, so the valid ones come from the machines in this dataset.
   const machineTypes = [...new Set(ds.machines.map((m) => m.type))];
   let assignable = null; // the site's people are read once, however many technicians change
@@ -359,7 +359,7 @@ export async function updateSetup(projectKey, { technicians, machines, settings 
         if (patch.certs.some((c) => !machineTypes.includes(c))) throw new Error('Unknown machine type');
         t.certs = patch.certs;
       }
-      if (patch.location) { if (!buildings.includes(patch.location)) throw new Error('Unknown building'); t.location = patch.location; }
+      if (patch.location) { if (!sites.includes(patch.location)) throw new Error('Unknown site'); t.location = patch.location; }
       if (patch.shiftHours != null) {
         const h = Number(patch.shiftHours);
         if (!(h >= 2 && h <= 12)) throw new Error('Shift must be 2-12 hours');
@@ -388,7 +388,7 @@ export async function updateSetup(projectKey, { technicians, machines, settings 
       const m = ds.machines.find((x) => x.id === patch.id);
       if (!m) throw new Error(`Unknown machine ${patch.id}`);
       if (patch.criticality) { if (!CRITICALITY.includes(patch.criticality)) throw new Error('Unknown criticality'); m.criticality = patch.criticality; }
-      if (patch.location) { if (!buildings.includes(patch.location)) throw new Error('Unknown building'); m.location = patch.location; }
+      if (patch.location) { if (!sites.includes(patch.location)) throw new Error('Unknown site'); m.location = patch.location; }
     }
     // Open work orders follow their machine's criticality.
     for (const w of ds.workOrders) { const m = ds.machines.find((x) => x.id === w.machineId); if (m && w.status !== 'done') w.criticality = m.criticality; }
@@ -695,14 +695,14 @@ export const resolveMachine = (ds, text) => resolveByName(ds.machines, text, (m)
 export const findTech = (ds, text) => resolveTech(ds, text).match || null;
 export const findMachine = (ds, text) => resolveMachine(ds, text).match || null;
 
-/** Building names in this dataset (used to explain a bad location). */
-export const buildingsOf = (ds) => [...new Set(ds.machines.map((m) => m.location))];
+/** Site names in this dataset (used to explain a bad location). */
+export const sitesOf = (ds) => [...new Set(ds.machines.map((m) => m.location))];
 
-/** Match a building by name; null when empty, unknown, or when the text fits several buildings. */
+/** Match a site by name; null when empty, unknown, or when the text fits several sites. */
 export function normalizeLocation(ds, text) {
   const q = String(text == null ? '' : text).trim().toLowerCase();
   if (!q) return null;
-  const all = buildingsOf(ds);
+  const all = sitesOf(ds);
   const exact = all.find((l) => l.toLowerCase() === q) || all.find((l) => l.toLowerCase().endsWith(` ${q}`));
   if (exact) return exact;
   const partial = all.filter((l) => l.toLowerCase().includes(q));

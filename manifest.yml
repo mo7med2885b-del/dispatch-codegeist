@@ -78,7 +78,7 @@ modules:
           title: Location limits
           type: string
           required: false
-          description: 'Comma-separated "Name: Building" pairs for technicians who cannot go somewhere, e.g. "Omar: Building B".'
+          description: 'Comma-separated "Name: Site" pairs for technicians who cannot go somewhere, e.g. "Omar: Building B".'
         maxJobs:
           title: Job caps
           type: string

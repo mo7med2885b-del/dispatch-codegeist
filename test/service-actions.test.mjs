@@ -52,7 +52,7 @@ await test('simulate: unknown technician or machine is explained, nothing is cre
   resetMock(); await loadDemo();
   failsWith(await simulate({ techniciansOut: 'Zorro' }), /technician "Zorro" not found \(technicians: Sara, Omar/);
   failsWith(await simulate({ machinesDown: 'Death Star' }), /machine "Death Star" not found \(machines: Pump #3/);
-  failsWith(await simulate({ avoidLocations: 'Omar: Building Z' }), /building "Building Z".*Building A/);
+  failsWith(await simulate({ avoidLocations: 'Omar: Building Z' }), /site "Building Z".*Building A/);
   failsWith(await simulate({ maxJobs: 'Ali: lots' }), /whole number/);
   failsWith(await simulate({ maxJobs: 'Ali: -2' }), /whole number/);
   const state = await service.getState(KEY);
@@ -72,8 +72,8 @@ await test('simulate: ambiguous names are refused, not guessed', async () => {
   failsWith(await simulate({ machinesDown: 'Pump' }), /fits several machines: Pump #3, Pump #7/);
   failsWith(await simulate({ machinesDown: 'Compressor' }), /fits several machines/);
   failsWith(await simulate({ techniciansOut: 'a' }), /fits several technicians/);
-  failsWith(await simulate({ avoidLocations: 'Omar: Building' }), /building "Building"/);
-  failsWith(await simulate({ avoidLocations: 'Omar:' }), /building ""/);
+  failsWith(await simulate({ avoidLocations: 'Omar: Building' }), /site "Building"/);
+  failsWith(await simulate({ avoidLocations: 'Omar:' }), /site ""/);
 });
 
 await test('simulate: name styles (first name, id, no #, case, extra spaces)', async () => {
