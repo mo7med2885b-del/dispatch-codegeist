@@ -108,7 +108,8 @@ test('tiny site, worked out by hand: 6 placements, 3 moves, a few swaps, 3 expla
     workOrders: [1, 2, 3].map((n) => ({ id: `W${n}`, title: `Job ${n}`, machineId: 'M1', estHours: 1, dueAt: NOW + 12 * HOUR, status: 'open', assigneeTechId: null })),
     history: [],
   };
-  const { res, events } = solveWithLog(ds, [], NOW);
+  // The hand count below is for ONE search (the single start). Multi-start numbers are checked by the other tests.
+  const { res, events } = solveWithLog(ds, [], NOW, { starts: 'single' });
   checkCounts(res, events);
   checkLegal(ds, [], res, events);
   // 3 jobs x 2 eligible technicians = 6 candidate placements while building the plan.
@@ -128,7 +129,7 @@ test('one-round searches: moves and swaps equal an independent count from the fi
   let checked = 0;
   for (let seed = 1; seed <= 60 && checked < 8; seed++) {
     const ds = noOwners(makeDataset({ seed, techs: 4, machines: 8, jobs: 14, history: 30 }));
-    const { res, events } = solveWithLog(ds, [], NOW);
+    const { res, events } = solveWithLog(ds, [], NOW, { starts: 'single' });
     checkCounts(res, events);
     checkLegal(ds, [], res, events);
     // With nobody owning a job, the plan is built from nothing: every job meets every eligible technician once.

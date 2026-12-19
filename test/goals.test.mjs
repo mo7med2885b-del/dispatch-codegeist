@@ -101,7 +101,14 @@ test('compareGoals: shape, headline numbers, keep-as-is baseline, totals', () =>
   assert(before.late > 0, 'the hero day is bad if nothing is done');
   const bal = cmp.options[0].result.stats;
   assert(Number.isFinite(cmp.keepAsIs.cost) && cmp.keepAsIs.cost > bal.planCostBalanced, 'doing nothing must cost more than the plan');
-  assert.strictEqual(cmp.totalOptionsChecked, cmp.options.reduce((s, o) => s + o.result.stats.optionsChecked, 0));
+  // The goals share one search, so each priced candidate is counted once: the shared search plus every result's "why not them" options.
+  const searched = cmp.options[0].result.stats.starts.searchOptions;
+  for (const o of cmp.options) {
+    assert.strictEqual(o.result.stats.starts.shared, true);
+    assert.strictEqual(o.result.stats.starts.searchOptions, searched, 'one search for all goals');
+    assert.strictEqual(o.result.stats.optionsChecked, searched + o.result.stats.options.explained, 'a result reports the search that found its plan');
+  }
+  assert.strictEqual(cmp.totalOptionsChecked, searched + cmp.options.reduce((s, o) => s + o.result.stats.options.explained, 0));
   assert.strictEqual(cmp.certificateAll, true);
   // each option is the real solve result for its goal
   for (const o of cmp.options) assert.deepStrictEqual(o.result, solve(demo, hero, BIG_NOW, { goal: o.goal }));
@@ -163,7 +170,12 @@ test('compareGoals: reuse does not solve a goal again; subsets and options work'
   const cmp = compareGoals(demo, hero, BIG_NOW, { reuse: { balanced: bal }, onPrice: (e) => seen.push(e) });
   assert.strictEqual(cmp.options[0].result, bal, 'the given result is used as it is');
   const priced = seen.filter((e) => ['placements', 'moves', 'swaps', 'explained'].includes(e.kind)).length;
-  assert.strictEqual(priced, cmp.totalOptionsChecked - bal.stats.optionsChecked, 'balanced must not be solved again, the other three once each');
+  // The other three goals need the shared search (every goal's plan depends on all the starts), plus their own "why not them" options.
+  // Balanced is not built again: its own "why not them" options are not priced a second time.
+  assert.strictEqual(priced, cmp.totalOptionsChecked - bal.stats.options.explained, 'balanced is not built again, the search runs once');
+  const none = [];
+  compareGoals(demo, hero, BIG_NOW, { reuse: Object.fromEntries(GOAL_IDS.map((id) => [id, solve(demo, hero, BIG_NOW, { goal: id })])), onPrice: (e) => none.push(e) });
+  assert.strictEqual(none.length, 0, 'with every goal given, nothing is solved');
 
   const some = compareGoals(demo, hero, BIG_NOW, { goals: ['best-match', 'balanced', 'best-match'], verify: false });
   assert.deepStrictEqual(some.options.map((o) => o.goal), ['best-match', 'balanced']);

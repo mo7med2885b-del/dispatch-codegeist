@@ -21,10 +21,12 @@
  *                  (every other eligible technician, for every job, in the final plan).
  *   stats.options = { placements, moves, swaps, explained } and
  *   stats.optionsChecked = placements + moves + swaps + explained (exact sum).
- *   A candidate is priced at most once for a given state of the plan: the engine remembers what it
- *   priced since the last change (a swap of A and B is the same candidate as a swap of B and A).
- *   After the plan changes, the same candidate is priced (and counted) again, because its cost
- *   is then different. Re-pricing the winner only to apply it is NOT counted (same option).
+ *   A candidate is priced at most once while the technicians it touches keep the same job lists: the
+ *   exact search remembers "this does not help" for a move (the two technicians involved) or a swap
+ *   (a swap of A and B is the same candidate as a swap of B and A). When one of those technicians gets a
+ *   different job list, the candidate is priced (and counted) again, because its cost is then different.
+ *   Re-pricing the winner only to apply it is NOT counted (same option).
+ *   With several starts (see below) every candidate of every start is counted, in stats.options.
  *   One option costs one or two technician-day simulations (the touched technicians).
  *   Not counted: the baseline pricing of each technician, the "keep as is" evaluation,
  *   and the verification pass (counted separately in stats.certificate).
@@ -45,8 +47,12 @@
  * Two search modes (same cost function, same hard rules):
  *   - 'exact'  : greedy start from nothing, then try every single move and every swap
  *                until nothing improves. When jobs already have owners, the same search is also
- *                run from today's owners and the cheaper plan wins (a tie keeps today's owners),
- *                so solving again right after Execute moves nothing. Used for small and medium problems.
+ *                run from today's owners (a tie keeps today's owners), so solving again right after
+ *                Execute moves nothing. This is done for every goal, and the plans found for the other
+ *                goals are searched again under the requested goal's weights (see searchPool): the plan
+ *                for a goal is the cheapest of them under that goal's weights, and it never costs more,
+ *                under its own weights, than the plan of any other goal (stats.starts says which start won).
+ *                Used for small and medium problems. Above MULTI_START_MAX_SIZE one start per goal is used.
  *   - 'repair' : start from today's owners (when they are still allowed to do the job),
  *                place only the uncovered jobs greedily, then improve only the jobs of
  *                technicians who have late jobs, with a limited set of swap partners.
@@ -125,6 +131,12 @@ export const REPAIR_FROM_JOBS = 1200;
  */
 export const VERIFY_MAX_SIZE = 20000;
 
+/**
+ * Multi start (see searchPool) is used in exact mode when people x jobs is at most this. Above it the
+ * single start of the earlier engine is used, because the search time grows with every extra start.
+ * `opts.starts = 'single'` forces the single start (the tests use it as the reference).
+ */
+export const MULTI_START_MAX_SIZE = 20000;
 /** Order jobs are worked in: critical first, then earliest SLA, then id. */
 function jobOrder(a, b) {
   return (
@@ -275,14 +287,8 @@ function metricsOf(ctx, out, owner) {
   return { late, criticalLate, unassigned, moved, overtimeHours: Math.round(overtimeHours * 10) / 10 };
 }
 
-/**
- * Main entry point.
- * @param {Object} dataset { technicians, machines, workOrders, history }
- * @param {Array} rules what-if rules (see rules.js)
- * @param {number} now epoch ms (pass it in so results are reproducible)
- * @param {Object} opts optional { goal: 'balanced' | 'fewest-changes' | 'least-overtime' | 'best-match', verify: true | false, onPrice: fn (test hook), mode: 'auto' | 'exact' | 'repair' } (default 'auto')
- */
-export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
+/** Apply the rules and put technicians and jobs in the order the engine uses (the same for solve and priceUnderGoal). */
+function prepare(dataset, rules, now) {
   const scores = buildHistoryScores(dataset.history);
   const applied = applyRules(dataset, rules, now);
   const machineById = Object.fromEntries(applied.machines.map((m) => [m.id, m]));
@@ -291,12 +297,66 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
     .sort((a, b) => (a.id < b.id ? -1 : 1))
     .map((t) => ({ ...t, startAt: Math.max(now, t.availableFrom || now) + (t.outsideHours || 0) * HOUR }));
   const jobs = applied.jobs.slice().sort(jobOrder);
-  const goal = getGoal(opts && opts.goal);
-  const W = goal.weights; // this call's weights (never shared between calls)
-  const ctx = { techs, jobs, machineById, now, scores, W };
+  return { techs, jobs, machineById, ctx: { techs, jobs, machineById, now, scores, W: GOALS[0].weights } };
+}
+
+/**
+ * The cost of a finished plan (a solve() result) under the weights of one goal: the sum of every
+ * technician's day plus the cost of each job nobody does. It is the number the search lowers, so
+ * plans from different goals can be compared fairly under the SAME weights.
+ */
+export function priceUnderGoal(dataset, rules, now, result, goalId) {
+  const goal = getGoal(goalId);
+  const { techs, jobs, ctx } = prepare(dataset, rules, now);
+  const { price } = makePricer({ ...ctx, W: goal.weights });
+  const techIdx = new Map(techs.map((t, i) => [t.id, i]));
+  const ownerOf = new Map(result.jobs.map((j) => [j.id, j.toTechId]));
+  const lists = techs.map(() => []);
+  let sum = 0;
+  jobs.forEach((job, ji) => {
+    const ti = techIdx.has(ownerOf.get(job.id)) ? techIdx.get(ownerOf.get(job.id)) : -1;
+    if (ti >= 0) lists[ti].push(ji); // jobs are in work order, so each list is sorted
+    else sum += unassignedCost(job, goal.weights);
+  });
+  techs.forEach((_, ti) => {
+    sum += price(ti, lists[ti]);
+  });
+  return sum;
+}
+/**
+ * Main entry point.
+ * @param {Object} dataset { technicians, machines, workOrders, history }
+ * @param {Array} rules what-if rules (see rules.js)
+ * @param {number} now epoch ms (pass it in so results are reproducible)
+ * @param {Object} opts optional { goal: 'balanced' | 'fewest-changes' | 'least-overtime' | 'best-match', verify: true | false, onPrice: fn (test hook), mode: 'auto' | 'exact' | 'repair', starts: 'multi' | 'single' } (default 'auto', 'multi')
+ */
+export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
+  return solveGoals(dataset, rules, now, [opts && opts.goal], opts)[0];
+}
+
+/**
+ * Solve for several goals at once. Gives the same results as one solve() call per goal (the plan for a
+ * goal never depends on which other goals were asked for), but the search is done once and shared.
+ * @param {Array} goalIds goal ids (unknown ids fall back to the default goal)
+ * @returns {Array} one solve() result per entry of goalIds, in the same order
+ */
+export function solveGoals(dataset, rules = [], now = Date.now(), goalIds = [DEFAULT_GOAL], opts = {}) {
+  const { techs, jobs, machineById, ctx } = prepare(dataset, rules, now);
   const T = techs.length;
   const J = jobs.length;
-  const { price, side } = makePricer(ctx);
+  // One pricer per goal (each reads only its own weights). `price`, `side` and `unCost` always point
+  // at the goal that the search is working for right now (see useGoal).
+  const pricers = GOALS.map((g) => makePricer({ ...ctx, W: g.weights }));
+  const unCosts = GOALS.map((g) => jobs.map((job) => unassignedCost(job, g.weights)));
+  let price = pricers[0].price;
+  let side = pricers[0].side;
+  let unCost = unCosts[0];
+  /** Point the search at goal number `gi` (index into GOALS). */
+  function useGoal(gi) {
+    price = pricers[gi].price;
+    side = pricers[gi].side;
+    unCost = unCosts[gi];
+  }
 
   // ---- Who may do which job (hard rules), computed once.
   const techIndex = new Map(techs.map((t, i) => [t.id, i]));
@@ -317,7 +377,6 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
     eligiblePairs += list.length;
     el.push(list);
   }
-  const unCost = jobs.map((job) => unassignedCost(job, W));
 
   // ---- Which search to run.
   const asked = opts && opts.mode ? opts.mode : 'auto';
@@ -338,13 +397,9 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
   const cost = new Float64Array(T);
   const lateOf = new Int32Array(T);
   const owner = new Int32Array(J).fill(-1);
-  for (let ti = 0; ti < T; ti++) {
-    cost[ti] = price(ti, lists[ti]);
-    lateOf[ti] = side.late;
-  }
   // Options counted by kind (see the definition in the header). `planVersion` goes up every time the
   // plan changes, so a test can see that one candidate is not priced twice for the same plan.
-  const options = { placements: 0, moves: 0, swaps: 0, explained: 0 };
+  let options = { placements: 0, moves: 0, swaps: 0, explained: 0 };
   let planVersion = 0;
   const onPrice = opts && typeof opts.onPrice === 'function' ? opts.onPrice : null;
   // What was already priced for the CURRENT plan (cleared whenever the plan changes). Pricing the same
@@ -357,6 +412,15 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
       memo.swaps.clear();
     }
   };
+  // Which technicians' job lists changed, and when (a counter, not a clock). The exact search remembers
+  // "this move/swap does not help" together with the time it was priced; the answer stays true until
+  // one of the (one or two) technicians it touches gets a different job list.
+  let tick = 0;
+  const changedAt = new Float64Array(T);
+  const touch = (ti) => {
+    changedAt[ti] = ++tick;
+  };
+  const fine = { moves: new Map(), swaps: new Map() };
   /** Count one priced candidate and tell the optional test hook about it. */
   function countOption(kind, ji, ti, jb, delta) {
     options[kind]++;
@@ -394,7 +458,9 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
       lists[pending.a] = pending.la;
       cost[pending.a] = pending.ca;
       lateOf[pending.a] = pending.lateA;
+      touch(pending.a);
     }
+    touch(pending.b);
     lists[pending.b] = pending.lb;
     cost[pending.b] = pending.cb;
     lateOf[pending.b] = pending.lateB;
@@ -427,6 +493,8 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
     lists[tb] = pending.lb;
     cost[tb] = pending.cb;
     lateOf[tb] = pending.lateB;
+    touch(ta);
+    touch(tb);
     owner[ja] = tb;
     owner[jb] = ta;
     planVersion++;
@@ -451,6 +519,7 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
       lateOf[best] = side.late;
       lists[best] = next;
       owner[ji] = best;
+      touch(best);
       planVersion++;
     }
   }
@@ -463,13 +532,16 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
       for (let ji = 0; ji < J; ji++) {
         for (const ti of el[ji]) {
           if (owner[ji] === ti || !hasRoom(ti)) continue;
-          memoFresh();
-          if (memo.moves.has(ji * T + ti)) continue; // already priced for this plan: not better
+          const seen = fine.moves.get(ji * T + ti);
+          const from = owner[ji];
+          // priced before, and neither technician has a different job list since: still not better
+          if (seen !== undefined && changedAt[ti] < seen && (from < 0 || changedAt[from] < seen)) continue;
+          const stamp = tick + 0.5;
           const delta = priceMove(ji, ti);
           if (delta < -MIN_GAIN) {
             applyMove(ji);
             improved = true;
-          } else memo.moves.set(ji * T + ti, delta);
+          } else fine.moves.set(ji * T + ti, stamp);
         }
       }
       for (let a = 0; a < J; a++) {
@@ -478,12 +550,13 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
           const tb = owner[b];
           if (ta < 0 || tb < 0 || ta === tb) continue;
           if (!elig[a * T + tb] || !elig[b * T + ta]) continue;
-          memoFresh();
-          if (memo.swaps.has(a * J + b)) continue; // already priced for this plan: not better
+          const seen = fine.swaps.get(a * J + b);
+          if (seen !== undefined && changedAt[ta] < seen && changedAt[tb] < seen) continue; // priced before, same two job lists: still not better
+          const stamp = tick + 0.5;
           if (priceSwap(a, b) < -MIN_GAIN) {
             applySwap(a, b);
             improved = true;
-          } else memo.swaps.add(a * J + b);
+          } else fine.swaps.set(a * J + b, stamp);
         }
       }
       if (!improved) break;
@@ -568,6 +641,7 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
     for (let ti = 0; ti < T; ti++) {
       cost[ti] = price(ti, lists[ti]);
       lateOf[ti] = side.late;
+      touch(ti);
     }
     for (const ji of uncovered) place(ji);
   }
@@ -673,33 +747,184 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
     return sum;
   }
 
-  if (mode === 'exact') {
-    // Plan A: build from nothing, then improve.
+  // ---- Starting a search from a given plan, and pricing a whole plan under one goal.
+  const NONE = new Int32Array(J).fill(-1); // the empty plan: nobody has any job
+  const hasOwners = curIdx.some((ti) => ti >= 0);
+
+  /** Make `src` (owner index per job, -1 = nobody) the plan state, priced with the current goal. */
+  function loadPlan(src) {
+    planVersion++;
+    for (let ti = 0; ti < T; ti++) lists[ti] = [];
+    for (let ji = 0; ji < J; ji++) {
+      owner[ji] = src[ji];
+      if (src[ji] >= 0) lists[src[ji]].push(ji); // jobs are in work order, so each list stays sorted
+    }
+    for (let ti = 0; ti < T; ti++) {
+      cost[ti] = price(ti, lists[ti]);
+      lateOf[ti] = side.late;
+      touch(ti);
+    }
+    fine.moves.clear();
+    fine.swaps.clear();
+  }
+  const snapshot = () => Int32Array.from(owner);
+  /** Build a plan from nothing, job by job (the greedy start). */
+  function greedyStart() {
+    loadPlan(NONE);
     for (let ji = 0; ji < J; ji++) place(ji);
+  }
+  /** Cost of the plan `src` under the weights of goal number `gi`. Not an option: it only reads. */
+  function costUnder(gi, src) {
+    const p = pricers[gi].price;
+    const tmp = techs.map(() => []);
+    let sum = 0;
+    for (let ji = 0; ji < J; ji++) {
+      if (src[ji] >= 0) tmp[src[ji]].push(ji);
+      else sum += unCosts[gi][ji];
+    }
+    for (let ti = 0; ti < T; ti++) sum += p(ti, tmp[ti]);
+    return sum;
+  }
+  /** How many jobs have a different owner than today (a job nobody does counts as changed). */
+  function movesOf(src) {
+    let n = 0;
+    for (let ji = 0; ji < J; ji++) {
+      const to = src[ji] >= 0 ? techs[src[ji]].id : null;
+      if ((jobs[ji].currentTechId || null) !== to) n++;
+    }
+    return n;
+  }
+  /** Run the local search for goal `gi` starting from plan `src`; returns the plan it ends with. */
+  function polish(gi, src) {
+    useGoal(gi);
+    loadPlan(src);
     exactSearch();
-    // Plan B (only when jobs already have owners): keep today's owners, then improve.
-    // The result must never cost more than "keep the plan we have", and on a tie the
-    // current owners win. That makes a re-plan after Execute a fixed point (0 moves).
-    if (curIdx.some((ti) => ti >= 0)) {
-      const savedLists = lists.slice();
-      const savedCost = cost.slice();
-      const savedLate = lateOf.slice();
-      const savedOwner = owner.slice();
+    return snapshot();
+  }
+
+  /**
+   * Single start (the engine before multi-start): plan A from nothing, plan B from today's owners
+   * (when jobs have owners), the cheaper one wins and on a tie today's owners win. That makes a
+   * re-plan after Execute a fixed point (0 moves).
+   */
+  function searchSingle(gi) {
+    useGoal(gi);
+    greedyStart();
+    exactSearch();
+    let bestStart = 'greedy';
+    const costs = [];
+    if (hasOwners) {
+      const savedA = snapshot();
       const totalA = planTotal();
+      costs.push(totalA);
       warmStart();
       exactSearch();
-      if (planTotal() > totalA + TIE) {
-        for (let ti = 0; ti < T; ti++) lists[ti] = savedLists[ti];
-        cost.set(savedCost);
-        lateOf.set(savedLate);
-        owner.set(savedOwner);
-        planVersion++;
+      costs.push(planTotal());
+      if (planTotal() > totalA + TIE) loadPlan(savedA);
+      else bestStart = 'warm';
+    } else costs.push(planTotal());
+    return { owner: snapshot(), starts: { tried: costs.length, bestStart, costs: costs.map((x) => Math.round(x * 100) / 100) } };
+  }
+
+  /**
+   * Multi start. Every goal first searches from the greedy start and from today's owners. Then, for
+   * each goal G, the plans found for the other goals are searched again under G's weights (they are
+   * often better under G than G's own search ends up with). G keeps the plan with the lowest cost
+   * under G's weights. At the end every goal's plan is checked against every other plan found, and
+   * a goal takes a cheaper one (searched again under its own weights) until none is cheaper. So the
+   * plan for goal G never costs more, under G's weights, than the plan for any other goal.
+   * Ties (less than MIN_GAIN apart): fewer jobs changed first, then the plan that sorts first.
+   * Returns { owner, starts } per goal.
+   */
+  function searchPool() {
+    const pool = []; // every distinct plan found: { owner, key, local: goals it is a local optimum for, by }
+    const addPlan = (src, gi) => {
+      const key = src.join(',');
+      let p = pool.find((x) => x.key === key);
+      if (!p) {
+        p = { owner: src, key, local: new Set(), by: GOALS[gi].id };
+        pool.push(p);
       }
+      p.local.add(gi);
+      return p;
+    };
+    // The starts of each goal, in order of preference (today's owners first).
+    const base = GOALS.map((_, gi) => {
+      const list = [];
+      useGoal(gi);
+      greedyStart();
+      exactSearch();
+      const a = addPlan(snapshot(), gi);
+      if (hasOwners) {
+        warmStart();
+        exactSearch();
+        list.push({ label: 'warm', plan: addPlan(snapshot(), gi) });
+      }
+      list.push({ label: 'greedy', plan: a });
+      return list;
+    });
+    /** Is candidate c (cost x) better than the best so far? */
+    const beats = (x, c, best) => {
+      if (!best) return true;
+      if (x < best.cost - MIN_GAIN) return true;
+      if (x > best.cost + MIN_GAIN) return false;
+      const ma = movesOf(c.plan.owner);
+      const mb = movesOf(best.plan.owner);
+      if (ma !== mb) return ma < mb;
+      return c.plan.key < best.plan.key; // deterministic last resort
+    };
+    const final = GOALS.map((_, G) => {
+      const cands = [];
+      for (const s of base[G]) cands.push(s);
+      GOALS.forEach((h, H) => {
+        if (H === G) return;
+        for (const s of base[H]) cands.push({ label: `goal:${h.id}`, plan: s.plan });
+      });
+      // price every start plan under G's weights; take the cheapest and search again from it under G
+      let best = null;
+      const costs = [];
+      for (const c of cands) {
+        const x = costUnder(G, c.plan.owner);
+        costs.push({ start: c.label, cost: Math.round(x * 100) / 100 });
+        if (beats(x, c, best)) best = { ...c, cost: x };
+      }
+      const q = best.plan.local.has(G) ? best.plan : addPlan(polish(G, best.plan.owner), G);
+      return { plan: q, cost: costUnder(G, q.owner), bestStart: best.label, tried: cands.length, costs };
+    });
+    // Check every plan against every goal until no goal can take a cheaper plan.
+    for (let guard = 0; guard < 20; guard++) {
+      let changed = false;
+      for (let G = 0; G < GOALS.length; G++) {
+        let best = null;
+        for (const p of pool.slice()) {
+          const x = costUnder(G, p.owner);
+          if (x < final[G].cost - MIN_GAIN && beats(x, { plan: p }, best)) best = { plan: p, cost: x };
+        }
+        if (!best) continue;
+        const q = best.plan.local.has(G) ? best.plan : addPlan(polish(G, best.plan.owner), G);
+        final[G] = { ...final[G], plan: q, cost: costUnder(G, q.owner), bestStart: `goal:${best.plan.by}`, tried: final[G].tried + 1 };
+        final[G].costs = final[G].costs.concat({ start: `goal:${best.plan.by}`, cost: Math.round(final[G].cost * 100) / 100 });
+        changed = true;
+      }
+      if (!changed) break;
     }
-  } else {
+    return final.map((f) => ({ owner: f.plan.owner, starts: { tried: f.tried, bestStart: f.bestStart, costs: f.costs } }));
+  }
+
+  /** Solve for one goal with the repair search (big sites). */
+  function searchRepair(gi) {
+    useGoal(gi);
     warmStart();
     repairSearch();
+    return { owner: snapshot(), starts: { tried: 1, bestStart: 'warm', costs: [] } };
   }
+
+  /** Verify, time, explain and describe the plan `found.owner` for goal `goal`. */
+  function buildResult(gi, goal, found, searchOptions, searchRounds, isShared) {
+    useGoal(gi);
+    options = { ...searchOptions, explained: 0 };
+    rounds = searchRounds;
+    loadPlan(found.owner);
   // ---- Verify the plan we ended with (exact mode only, and only when the site is not too big).
   let certificate = null;
   let certificateSkipped = null;
@@ -719,7 +944,7 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
 
   // ---- The same plan, and the "keep as is" plan, priced with the BALANCED weights. Goals use different
   // weights, so this is the fair yardstick to compare plans from different goals.
-  const fair = makePricer({ ...ctx, W: GOALS[0].weights });
+  const fair = pricers[0]; // the balanced pricer
   let planCostBalanced = 0;
   for (let ti = 0; ti < T; ti++) planCostBalanced += fair.price(ti, lists[ti]);
   for (let ji = 0; ji < J; ji++) if (owner[ji] < 0) planCostBalanced += unassignedCost(jobs[ji], GOALS[0].weights);
@@ -826,6 +1051,36 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
     techLoads: techs.map((t, ti) => ({ techId: t.id, name: t.name, available: t.available, ...afterOut.load[ti] })),
     flags,
     // Counted inside the engine, no clock: the same input always gives the same numbers.
-    stats: { optionsChecked: options.placements + options.moves + options.swaps + options.explained, options, rounds, mode, people: T, jobs: J, eligiblePairs, planCost: Math.round(planCost * 100) / 100, planCostBalanced: Math.round(planCostBalanced * 100) / 100, keepAsIsCost: Math.round(keepAsIsCost * 100) / 100, goal: goal.id, certificate, certificateSkipped },
+    stats: { optionsChecked: options.placements + options.moves + options.swaps + options.explained, options, rounds, mode, people: T, jobs: J, eligiblePairs, planCost: Math.round(planCost * 100) / 100, planCostBalanced: Math.round(planCostBalanced * 100) / 100, keepAsIsCost: Math.round(keepAsIsCost * 100) / 100, goal: goal.id, certificate, certificateSkipped, starts: { ...found.starts, shared: isShared, searchOptions: searchOptions.placements + searchOptions.moves + searchOptions.swaps } },
   };
+  }
+
+  // ---- Run the search once for all goals (multi start), or once per goal.
+  const wanted = goalIds.map((id) => GOALS.indexOf(getGoal(id)));
+  const multi = mode === 'exact' && !(opts && opts.starts === 'single') && T * J <= MULTI_START_MAX_SIZE;
+  let shared = null;
+  if (multi) {
+    options = { placements: 0, moves: 0, swaps: 0, explained: 0 };
+    rounds = 0;
+    shared = { plans: searchPool(), options: { ...options }, rounds };
+  }
+
+  return wanted.map((gi) => {
+    const goal = GOALS[gi];
+    let found;
+    let searchOptions;
+    let searchRounds;
+    if (shared) {
+      found = shared.plans[gi];
+      searchOptions = shared.options;
+      searchRounds = shared.rounds;
+    } else {
+      options = { placements: 0, moves: 0, swaps: 0, explained: 0 };
+      rounds = 0;
+      found = mode === 'exact' ? searchSingle(gi) : searchRepair(gi);
+      searchOptions = { ...options };
+      searchRounds = rounds;
+    }
+    return buildResult(gi, goal, found, searchOptions, searchRounds, !!shared);
+  });
 }

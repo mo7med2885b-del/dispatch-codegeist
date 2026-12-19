@@ -1,15 +1,17 @@
 /**
  * Compare the goals side by side, so a manager can pick what matters most.
  *
- * Each goal (see GOALS in solver.js) is solved once with the real engine. Every result is a full
- * solve() result, so the page can show or execute any of them. The numbers in `headline` are read
- * from those results, nothing is estimated.
+ * Each goal (see GOALS in solver.js) is solved with the real engine, in one shared search (the plans
+ * found for one goal are also tried for the others, so the plan of each goal is the cheapest known
+ * under its own weights). Every result is a full solve() result, so the page can show or execute any
+ * of them, and it is the same result as solve() gives for that goal alone. The numbers in `headline`
+ * are read from those results, nothing is estimated.
  *
  * Pure function: no I/O, no clock, no globals. Same input gives the same output.
  * The engine does not prove that a plan is the best possible one. "recommended" is the best of the
  * plans that were FOUND, by the rule below, and each plan is verified (see stats.certificate).
  */
-import { solve, GOALS, getGoal } from './solver.js';
+import { solveGoals, GOALS, getGoal } from './solver.js';
 
 /**
  * @param {Object} dataset { technicians, machines, workOrders, history }
@@ -18,7 +20,7 @@ import { solve, GOALS, getGoal } from './solver.js';
  * @param {Object} opts optional
  *   goals  : array of goal ids to compare (default: all goals, in GOALS order)
  *   reuse  : { [goalId]: solve result } results you already have for the SAME dataset, rules and now
- *            (they are used as they are, not solved again)
+ *            (they are used as they are, they are not built again)
  *   other options (mode, verify, onPrice) are passed to solve()
  * @returns {{
  *   options: Array<{ goal: string, label: string, short: string, result: Object,
@@ -26,7 +28,7 @@ import { solve, GOALS, getGoal } from './solver.js';
  *     sameAsOther: string|null }>,
  *   recommended: string,
  *   keepAsIs: { late, criticalLate, unassigned, cost },
- *   totalOptionsChecked: number,
+ *   totalOptionsChecked: number, (each priced candidate once: the shared search is not counted again for every goal)
  *   certificateAll: boolean }}
  *
  * recommended: the goal whose plan has the fewest late critical jobs, then the fewest late jobs,
@@ -47,10 +49,15 @@ export function compareGoals(dataset, rules = [], now = Date.now(), opts = {}) {
   // Who has fixed which machine before (to count "right person for the job").
   const fixedBefore = new Set((dataset.history || []).map((h) => `${h.techId}|${h.machineId}`));
 
+  // Solve the goals we do not have yet, in one call (they share one search).
+  const missing = ids.filter((id) => !have[id]);
+  const fresh = missing.length ? solveGoals(dataset, rules, now, missing, solveOpts) : [];
+  const solved = Object.fromEntries(missing.map((id, i) => [id, fresh[i]]));
+
   const firstWithPlan = new Map(); // plan signature -> id of the first goal that has this plan
   const options = ids.map((id) => {
     const goal = getGoal(id);
-    const result = have[id] || solve(dataset, rules, now, { ...solveOpts, goal: id });
+    const result = have[id] || solved[id];
     const after = result.metrics.after;
     // "Same plan" = every job has the same owner (the order of each person's jobs follows from that).
     const signature = result.jobs.map((j) => `${j.id}>${j.toTechId}`).join('|');
@@ -104,7 +111,24 @@ export function compareGoals(dataset, rules = [], now = Date.now(), opts = {}) {
     options,
     recommended: best.goal,
     keepAsIs: { late: before.late, criticalLate: before.criticalLate, unassigned: before.unassigned, cost: first.stats.keepAsIsCost },
-    totalOptionsChecked: options.reduce((sum, o) => sum + o.result.stats.optionsChecked, 0),
+    totalOptionsChecked: totalOptions(options.map((o) => o.result)),
     certificateAll: options.every((o) => !!(o.result.stats.certificate && o.result.stats.certificate.verified)),
   };
+}
+
+/**
+ * Options priced for a set of results, each candidate once. Results of one shared search (stats.starts.shared)
+ * all report that search in their own numbers, so it is counted once, plus each result's "why not them" options.
+ */
+function totalOptions(results) {
+  let total = 0;
+  let sharedSearch = 0;
+  for (const r of results) {
+    const s = r.stats;
+    if (s.starts && s.starts.shared) {
+      sharedSearch = Math.max(sharedSearch, s.starts.searchOptions);
+      total += s.options.explained;
+    } else total += s.optionsChecked;
+  }
+  return total + sharedSearch;
 }
