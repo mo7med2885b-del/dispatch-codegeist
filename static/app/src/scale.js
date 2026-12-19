@@ -1,7 +1,7 @@
 /**
  * Scale benchmark helper: builds k renamed copies of the loaded company.
  * Copy 0 keeps the real ids (so today's rules still apply to it); every other copy gets
- * prefixed ids and building names, so the copies are separate sites. Anyone certified for a
+ * prefixed ids and site names, so the copies are separate sites. Anyone certified for a
  * machine type may still take any job of that type. This is generated data, not real data.
  */
 export function makeCopies(ds, k) {

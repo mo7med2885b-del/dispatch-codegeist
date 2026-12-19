@@ -5,8 +5,8 @@ const TYPES = ['pump', 'compressor', 'conveyor', 'hvac', 'electrical', 'forklift
 const CRIT = ['critical', 'high', 'normal'];
 
 /**
- * Setup: who the technicians are (linked Jira user, certifications, home building,
- * shift length), the machines (criticality, building) and where SLA due times come from.
+ * Setup: who the technicians are (linked Jira user, certifications, home site,
+ * shift length), the machines (criticality, site) and where SLA due times come from.
  */
 export default function SetupView({ server, onSaved, notify }) {
   const [techs, setTechs] = useState(() => server.technicians.map((t) => ({ ...t, shiftHours: t.shiftHours || 8 })));
@@ -15,7 +15,7 @@ export default function SetupView({ server, onSaved, notify }) {
   const [users, setUsers] = useState(null);
   const [saving, setSaving] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
-  const buildings = useMemo(() => [...new Set(server.machines.map((m) => m.location))].sort(), [server.machines]);
+  const sites = useMemo(() => [...new Set(server.machines.map((m) => m.location))].sort(), [server.machines]);
 
   // Saving reloads the data, which remounts this view: don't update state after that.
   const mounted = useRef(true);
@@ -60,7 +60,7 @@ export default function SetupView({ server, onSaved, notify }) {
         <h3>Technicians</h3>
         <div className="muted" style={{ marginBottom: 8 }}>Link each technician to a person on this site so Execute can assign tickets to them. Certifications decide which machines they may work on.</div>
         <table className="grid">
-          <thead><tr><th>Technician</th><th>Jira user</th><th>Certified for</th><th>Home</th><th>Shift</th></tr></thead>
+          <thead><tr><th>Technician</th><th>Jira user</th><th>Certified for</th><th>Home site</th><th>Shift</th></tr></thead>
           <tbody>
             {techs.map((t) => (
               <tr key={t.id}>
@@ -83,7 +83,7 @@ export default function SetupView({ server, onSaved, notify }) {
                 </td>
                 <td>
                   <select className="input" value={t.location} onChange={(e) => setTech(t.id, { location: e.target.value })}>
-                    {buildings.map((b) => <option key={b} value={b}>{b}</option>)}
+                    {sites.map((b) => <option key={b} value={b}>{b}</option>)}
                   </select>
                 </td>
                 <td><input className="input narrow" type="number" min={2} max={12} step={0.5} value={t.shiftHours} onChange={(e) => setTech(t.id, { shiftHours: e.target.value })} /> h</td>
@@ -97,7 +97,7 @@ export default function SetupView({ server, onSaved, notify }) {
         <h3>Machines</h3>
         <div className="muted" style={{ marginBottom: 8 }}>Critical machines are always repaired first. Open work orders follow their machine's criticality.</div>
         <table className="grid">
-          <thead><tr><th>Machine</th><th>Type</th><th>Criticality</th><th>Building</th></tr></thead>
+          <thead><tr><th>Machine</th><th>Type</th><th>Criticality</th><th>Site</th></tr></thead>
           <tbody>
             {machines.map((m) => (
               <tr key={m.id}>
@@ -110,7 +110,7 @@ export default function SetupView({ server, onSaved, notify }) {
                 </td>
                 <td>
                   <select className="input" value={m.location} onChange={(e) => setMachine(m.id, { location: e.target.value })}>
-                    {buildings.map((b) => <option key={b} value={b}>{b}</option>)}
+                    {sites.map((b) => <option key={b} value={b}>{b}</option>)}
                   </select>
                 </td>
               </tr>

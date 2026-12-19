@@ -21,7 +21,7 @@ const roundedLater = (now, hours) => {
 
 /**
  * Side panel for one technician: availability today (in / partial / out),
- * buildings they can work in, a job limit, a live preview of the effect,
+ * sites they can work at, a job limit, a live preview of the effect,
  * their jobs in the current plan, and their experience.
  */
 export default function TechPanel({ tech, baseRules, locations, now, solveRules, currentPlan, history, teamContext, canEditToday, onApply, onTryWhatIf, onClose, busy }) {
@@ -82,7 +82,7 @@ export default function TechPanel({ tech, baseRules, locations, now, solveRules,
         {s.status !== 'out' && (
           <>
             <section>
-              <h4>Can work in</h4>
+              <h4>Sites they can work at</h4>
               <div className="check-row">
                 {locations.map((l) => (
                   <label key={l} className={`check-pill ${s.allowed.includes(l) ? 'on' : ''}`}>

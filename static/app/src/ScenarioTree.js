@@ -79,7 +79,7 @@ export function AddWhatIf({ state, parent, onCreate, busy }) {
         <select id="whatif-type" value={type} onChange={(e) => setType(e.target.value)}>
           <option value="techOut">A technician is out</option>
           <option value="machineDown">A machine fails</option>
-          <option value="techAvoidLocation">A technician can't go to a building</option>
+          <option value="techAvoidLocation">A technician can't go to a site</option>
           <option value="techMaxJobs">Limit a technician's jobs</option>
         </select>
       </label>
@@ -101,7 +101,7 @@ export function AddWhatIf({ state, parent, onCreate, busy }) {
       )}
       {type === 'techAvoidLocation' && (
         <label className="field">
-          <span>Which building?</span>
+          <span>Which site?</span>
           <select value={location} onChange={(e) => setLocation(e.target.value)}>
             {locations.map((l) => <option key={l} value={l}>{l}</option>)}
           </select>

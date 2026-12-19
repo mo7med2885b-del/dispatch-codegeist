@@ -445,7 +445,7 @@ function TeamView({ dataset, historyCount }) {
         Learned from {historyCount} past repairs, and every completed work order adds to it. Dispatch uses this to match each job to people who know that machine.
       </div>
       <table className="grid exp">
-        <thead><tr><th>Technician</th><th>Home</th>{types.map((t) => <th key={t}>{t}</th>)}</tr></thead>
+        <thead><tr><th>Technician</th><th>Home site</th>{types.map((t) => <th key={t}>{t}</th>)}</tr></thead>
         <tbody>
           {dataset.technicians.map((t) => (
             <tr key={t.id}>

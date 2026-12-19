@@ -75,7 +75,7 @@ export function personChips(rules, techId, fmt) {
     if (r.type === 'techOut') chips.push({ kind: 'out', text: 'Out today' });
     if (r.type === 'techAvailableFrom') chips.push({ kind: 'partial', text: `From ${fmt(r.at)}` });
     if (r.type === 'techLeavesAt') chips.push({ kind: 'partial', text: `Until ${fmt(r.at)}` });
-    if (r.type === 'techAvoidLocation') chips.push({ kind: 'limit', text: `No ${r.location.replace('Building ', 'Bldg ')}` });
+    if (r.type === 'techAvoidLocation') chips.push({ kind: 'limit', text: `No ${r.location}` });
     if (r.type === 'techMaxJobs') chips.push({ kind: 'limit', text: `Max ${r.max} jobs` });
   }
   return chips;

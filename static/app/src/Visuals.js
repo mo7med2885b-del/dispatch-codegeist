@@ -45,7 +45,7 @@ export function Hero({ plan, outNames, action, solveMs, onStress }) {
       <div className="hero-text">
         <div className="hero-kicker">{context || 'Today'}</div>
         <div className="hero-headline">{headline}</div>
-        <div className="muted">Every rule respected: availability, certifications, location limits and job caps.</div>
+        <div className="muted">Every rule respected: availability, certifications, site limits and job caps.</div>
         <ProofChip stats={plan.stats} solveMs={solveMs} onStress={onStress} />
         {action}
       </div>
@@ -71,7 +71,7 @@ export function TeamCards({ technicians, plan, teamContext, rules, chipsFor, onO
         const pct = Math.min(100, (l.hours / 8) * 100);
         const tc = teamContext && teamContext.byTech ? teamContext.byTech[t.id] : null;
         return (
-          <button key={t.id} className={`tech-card ${out ? 'out' : ''}`} onClick={() => onOpen(t.id)} title="Open to set availability, buildings and job limit">
+          <button key={t.id} className={`tech-card ${out ? 'out' : ''}`} onClick={() => onOpen(t.id)} title="Open to set availability, sites and job limit">
             <div className="tech-top">
               <span className="avatar">{initials(t.name)}</span>
               <div className="tech-name">
