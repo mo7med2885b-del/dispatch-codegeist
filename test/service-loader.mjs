@@ -4,5 +4,6 @@
 export async function resolve(specifier, context, nextResolve) {
   if (specifier === '@forge/api') return { url: new URL('./service-stub-api.mjs', import.meta.url).href, shortCircuit: true };
   if (specifier === '@forge/kvs') return { url: new URL('./service-stub-kvs.mjs', import.meta.url).href, shortCircuit: true };
+  if (specifier === '@forge/resolver') return { url: new URL('./service-stub-resolver.mjs', import.meta.url).href, shortCircuit: true };
   return nextResolve(specifier, context);
 }

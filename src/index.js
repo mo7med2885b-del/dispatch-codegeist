@@ -32,7 +32,13 @@ resolver.define('getState', safe((req) => service.getState(projectKeyOf(req), { 
 resolver.define('seedDemo', safe((req) => service.seedDemo(projectKeyOf(req))));
 resolver.define('resetDemo', safe((req) => service.resetDemo(projectKeyOf(req))));
 resolver.define('runScenario', safe((req) => service.runScenario(projectKeyOf(req), req.payload.scenarioId)));
-resolver.define('createScenario', safe((req) => service.createScenario(projectKeyOf(req), { ...req.payload, createdBy: 'user' })));
+// The page may mark a branch as made by the stress test (payload.source = 'stress'). Anything else is a user branch.
+// The 'rovo' value is never accepted here: only the agent actions in actions.js can set it.
+const createdByOf = (payload) => (payload && payload.source === 'stress' ? 'stress' : 'user');
+resolver.define('createScenario', safe((req) => {
+  const { source, createdBy, ...rest } = req.payload || {};
+  return service.createScenario(projectKeyOf(req), { ...rest, createdBy: createdByOf(req.payload) });
+}));
 resolver.define('deleteScenario', safe((req) => service.deleteScenario(projectKeyOf(req), req.payload.scenarioId)));
 resolver.define('setTodayRules', safe((req) => service.setTodayRules(projectKeyOf(req), req.payload.rules || [])));
 resolver.define('updateSetup', safe((req) => service.updateSetup(projectKeyOf(req), req.payload || {})));
