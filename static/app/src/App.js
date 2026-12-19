@@ -9,7 +9,7 @@ import { StressPanel } from './StressView';
 import { SpofCard, ScaleBench } from './StressExtras';
 import { useStressRun } from './StressRun';
 import { EmergencyBar } from './Emergency';
-import DecisionPanel, { evidenceOf } from './DecisionPanel';
+import DecisionPanel, { evidenceOf, planEvidenceOf } from './DecisionPanel';
 import { effectiveRules, depthOf, makeSolver, makeComparer, makeEligibleCounter, goalWord, describeRule, personChips } from './model';
 
 /**
@@ -276,6 +276,7 @@ export default function App() {
 
   const planRules = plan ? plan.rules : [];
   const evidence = evidenceOf(decision.comparison, decision.ms, plan);
+  const planEvidence = plan ? planEvidenceOf(decision.ms, plan) : evidence;
   const outIds = planRules.filter((r) => r.type === 'techOut').map((r) => r.techId);
   const panelPerson = panelTech && dataset.technicians.find((t) => t.id === panelTech);
 
@@ -327,7 +328,7 @@ export default function App() {
       {tab === 'plan' && plan && (
         <>
           <EmergencyBar dataset={dataset} todayRules={root.rules} onTry={applyToday} onClear={() => applyToday([])} />
-          <Hero plan={plan} evidence={evidence} goalLabel={goalWord(goal)} solveMs={decision.ms} onStress={openStress} action={<ExecuteBar plan={plan} technicians={dataset.technicians} goal={goalWord(goal)} evidence={evidence} onExecute={execute} onSetup={() => { setTab('setup'); window.scrollTo(0, 0); }} busy={busy} />} />
+          <Hero plan={plan} evidence={planEvidence} goalLabel={goalWord(goal)} solveMs={decision.ms} onStress={openStress} action={<ExecuteBar plan={plan} technicians={dataset.technicians} goal={goalWord(goal)} evidence={planEvidence} onExecute={execute} onSetup={() => { setTab('setup'); window.scrollTo(0, 0); }} busy={busy} />} />
           <DecisionPanel decision={decision} goal={goal} onPick={(g) => setGoalPick({ goal: g, key: decision.key })} />
           <PlanTable plan={plan} technicians={dataset.technicians} eligibleCount={eligibleCount} />
           <Flags flags={plan.flags} />

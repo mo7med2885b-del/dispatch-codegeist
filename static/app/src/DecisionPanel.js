@@ -20,6 +20,16 @@ export function evidenceOf(comparison, ms, selectedResult) {
   return { total: comparison.totalOptionsChecked, verified, of: certs.length, checks, skipped: first.kind, ms };
 }
 
+/**
+ * The evidence for ONE plan (the one the manager is looking at and may execute): its own options count and its own check.
+ * This is the same number the server writes on the Jira tickets for this plan.
+ */
+export function planEvidenceOf(ms, plan) {
+  const c = certificateOf(plan.stats);
+  const total = plan.stats && typeof plan.stats.optionsChecked === 'number' ? plan.stats.optionsChecked : 0;
+  return { total, verified: c.kind === 'verified' ? 1 : 0, of: 1, checks: c.checks || 0, skipped: c.kind, ms };
+}
+
 /** The sentence after the options number: what the engine checked about the plan(s). */
 export function VerifiedText({ ev, compact }) {
   if (compact && ev.verified > 0) {
@@ -39,7 +49,7 @@ export function VerifiedText({ ev, compact }) {
 function Evidence({ ev }) {
   return (
     <div className="dp-evidence" role="group" aria-label="Evidence for the choices">
-      <span className="ev-item"><b>{n0(ev.total)}</b> options checked<OptionsInfo /></span>
+      <span className="ev-item"><b>{n0(ev.total)}</b> options checked across the four choices<OptionsInfo /></span>
       <i className="sep" aria-hidden="true">·</i>
       <span className="ev-item"><VerifiedText ev={ev} /></span>
       <i className="sep" aria-hidden="true">·</i>
