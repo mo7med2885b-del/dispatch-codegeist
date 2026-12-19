@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { bestNode, verdictOf, isAi, isStress } from './TreeCommon';
+import { OptionsInfo } from './Info';
+import { certificateOf } from './model';
 
 // The tree drawing lives in TreeCanvas.js. It is exported from here so other files keep one import.
 export { TreeCanvas } from './TreeCanvas';
@@ -11,9 +13,10 @@ export function CompareTable({ nodes, selectedId, onSelect }) {
   return (
     <div className="card">
       <h3>Compare scenarios</h3>
+      <div className="muted" style={{ marginBottom: 8 }}>Each row is the best overall plan the engine found for that scenario.</div>
       <div className="table-scroll">
         <table className="grid">
-          <thead><tr><th>Scenario</th><th>Changes</th><th>Late jobs</th><th>Critical late</th><th>Uncovered</th><th>Jobs moved</th><th>Overtime</th><th>Warnings</th></tr></thead>
+          <thead><tr><th>Scenario</th><th>Changes</th><th>Late jobs</th><th>Critical late</th><th>Uncovered</th><th>Jobs moved</th><th>Overtime</th><th>Warnings</th><th>Options<OptionsInfo /></th><th title="The engine checked that no single move or swap makes the plan better">Verified</th></tr></thead>
           <tbody>
             {nodes.map((n) => (
               <tr
@@ -27,7 +30,7 @@ export function CompareTable({ nodes, selectedId, onSelect }) {
                 <td>
                   <span className={`dot-verdict ${verdictOf(n)}`} aria-hidden="true" />
                   <strong>{'— '.repeat(n.depth)}{n.label}</strong>
-                  {best && n.id === best.id && <span className="lozenge ok" style={{ marginLeft: 6 }}>♛ best</span>}
+                  {best && n.id === best.id && <span className="lozenge ok" style={{ marginLeft: 6 }}>♛ best what-if</span>}
                   {isAi(n) && <span className="lozenge ai" style={{ marginLeft: 6 }}>AI</span>}
                   {isStress(n) && <span className="lozenge high" style={{ marginLeft: 6 }}>⚡ stress</span>}
                 </td>
@@ -38,6 +41,8 @@ export function CompareTable({ nodes, selectedId, onSelect }) {
                 <td>{n.metrics.after.moved}</td>
                 <td>{n.metrics.after.overtimeHours}h</td>
                 <td>{n.flags.length || '-'}</td>
+                <td>{n.stats && typeof n.stats.optionsChecked === 'number' ? n.stats.optionsChecked.toLocaleString('en-US') : '-'}</td>
+                <VerifiedCell stats={n.stats} />
               </tr>
             ))}
           </tbody>
@@ -45,6 +50,14 @@ export function CompareTable({ nodes, selectedId, onSelect }) {
       </div>
     </div>
   );
+}
+
+/** ✓ when the engine checked that no single move or swap makes the plan better, otherwise a dash with the reason. */
+function VerifiedCell({ stats }) {
+  const c = certificateOf(stats);
+  if (c.kind === 'verified') return <td><span className="good" title={`No single move or swap makes the plan better (${c.checks.toLocaleString('en-US')} checks)`}>✓</span></td>;
+  const why = c.kind === 'repair' ? 'Repair mode: not fully verified' : c.kind === 'toobig' ? 'Site too big to verify' : 'Not verified';
+  return <td><span className="muted" title={why}>–</span></td>;
 }
 
 /** Form to add a structured what-if under the selected scenario. */

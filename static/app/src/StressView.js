@@ -196,6 +196,7 @@ export function StressPanel({ stress, dataset, api }) {
   const done = !!run && run.status === 'done';
   const results = run ? run.results : {};
   const [open, setOpen] = useState(null); // { id, left, top }
+  const [expanded, setExpanded] = useState(true); // after a run the card folds into a short summary
   const mapRef = useRef(null);
   const openerRef = useRef(null);
   useFrames(running);
@@ -209,6 +210,8 @@ export function StressPanel({ stress, dataset, api }) {
 
   // Close the details when a new run starts or the data is replaced.
   useEffect(() => { if (running) setOpen(null); }, [running]);
+  // Open while it runs (the heat map lights up tile by tile), folded when it is done.
+  useEffect(() => { if (running) setExpanded(true); else if (done) setExpanded(false); }, [running, done]);
 
   const techs = scenarios.filter((s) => s.kind === 'techOut');
   const machines = scenarios.filter((s) => s.kind === 'machineDown');
@@ -239,6 +242,9 @@ export function StressPanel({ stress, dataset, api }) {
   const sum = done ? run.summary : null;
   const worst = sum ? sum.worst.filter((r) => r.verdict !== 'safe') : [];
   const pct = total ? Math.round((doneCount / total) * 100) : 0;
+  const folded = done && !expanded;
+  const perFailure = sum && sum.scenarios ? Math.round(sum.totalOptionsChecked / sum.scenarios) : 0;
+  const worstOne = worst.length ? worst[0] : null;
 
   return (
     <section className="sx" aria-label="Stress test">
@@ -259,31 +265,35 @@ export function StressPanel({ stress, dataset, api }) {
           {running ? 'Running…' : done ? 'Run it again' : 'Run stress test: break everything, one at a time'}
         </button>
       </div>
-      <div className="sx-progress" role="progressbar" aria-label="Scenarios done" aria-valuemin={0} aria-valuemax={total} aria-valuenow={doneCount}><i style={{ width: `${pct}%` }} /></div>
+      {!folded && <div className="sx-progress" role="progressbar" aria-label="Scenarios done" aria-valuemin={0} aria-valuemax={total} aria-valuenow={doneCount}><i style={{ width: `${pct}%` }} /></div>}
 
-      <div className="sx-map" ref={mapRef}>
+      {!folded && <div className="sx-map" ref={mapRef}>
         <HeatRow title="If this person is out" hint={`${techs.length} people`} items={techItems} results={results} selectedId={open && open.id} onOpen={openTileStable} />
         <HeatRow title="If this machine fails" hint={`${machines.length} machines, grouped by customer site`} items={machItems} results={results} selectedId={open && open.id} onOpen={openTileStable} />
         {openResult && <Detail result={openResult} api={api} pos={open} onClose={close} />}
-      </div>
+      </div>}
 
-      <div className="sx-legend" aria-label="Legend">
+      {!folded && <div className="sx-legend" aria-label="Legend">
         <span><i className="sx-sw safe" />Safe <b>{counts.safe}</b></span>
         <span><i className="sx-sw watch" />Watch <b>{counts.watch}</b></span>
         <span><i className="sx-sw danger" />Danger <b>{counts.danger}</b></span>
         <span><i className="sx-sw pending" />Not run <b>{Math.max(0, total - doneCount)}</b></span>
         <span className="sx-rules">Safe: all jobs on time. Watch: a job is late or many jobs move. Danger: a critical job is late or has nobody. The number on a red tile is the critical jobs still late.</span>
-      </div>
+      </div>}
 
       {stale && <div className="sx-stale" role="status">The data or today's plan changed since this run. <button type="button" className="sx-link" onClick={start}>Run again</button></div>}
 
       {sum && (
         <div className="sx-result">
           <p className="sx-summary" role="status">
-            <strong>{plural(sum.scenarios, 'failure')} simulated</strong>, {sum.totalOptionsChecked.toLocaleString('en-US')} options checked in {fmtSeconds(run.ms)}:
+            <strong>{plural(sum.scenarios, 'failure')} simulated</strong>, {sum.totalOptionsChecked.toLocaleString('en-US')} options checked<OptionsInfo /> in {fmtSeconds(run.ms)} (about {perFailure.toLocaleString('en-US')} per failure):
             {' '}<span className="t safe">{sum.safe} safe</span>, <span className="t watch">{sum.watch} watch</span>, <span className="t danger">{sum.danger} danger</span>
           </p>
-          {worst.length > 0 ? (
+          <p className="sx-note">Each failure is planned again from scratch with the same engine and rules. The stress test skips the verification pass; the plan on the Plan tab is the one that is verified.</p>
+          {folded && worstOne && <p className="sx-worstline"><strong>Worst:</strong> {worstOne.label}, {staysLateText(worstOne)}.</p>}
+          {folded && !worstOne && <p className="sx-allgood">Every failure can be absorbed: no critical job ends up late.</p>}
+          <div className="sx-actions"><button type="button" className="sx-btn" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Hide details' : 'Show details and heat map'}</button></div>
+          {!folded && (worst.length > 0 ? (
             <>
               <h3 className="sx-zone">{sum.danger > 0 ? 'Danger zone' : 'Watch list'}<span>the worst failures, even with the best plan</span></h3>
               <ol className="sx-worst">
@@ -300,7 +310,7 @@ export function StressPanel({ stress, dataset, api }) {
                 ))}
               </ol>
             </>
-          ) : <p className="sx-allgood">Every failure can be absorbed: no critical job ends up late.</p>}
+          ) : <p className="sx-allgood">Every failure can be absorbed: no critical job ends up late.</p>)}
         </div>
       )}
     </section>

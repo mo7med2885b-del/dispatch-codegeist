@@ -6,9 +6,9 @@
 /** Lower is better: critical late first, then late, then uncovered, then jobs moved. */
 export const scoreOf = (n) => n.metrics.after.criticalLate * 1e6 + n.metrics.after.late * 1e3 + n.metrics.after.unassigned * 10 + n.metrics.after.moved;
 
-/** The best what-if branch (never the root "Today"). Same rule the Compare table always used. */
+/** The best what-if branch (never the root "Today"). It is only marked when there are at least two what-ifs to choose from. */
 export function bestNode(nodes) {
-  if (!nodes || nodes.length < 2) return null;
+  if (!nodes || nodes.length < 3) return null;
   return nodes.slice(1).reduce((b, n) => (!b || scoreOf(n) < scoreOf(b) ? n : b), null);
 }
 
