@@ -284,16 +284,18 @@ export async function execute(payload = {}) {
     const ref = clean(payload.scenario);
     if (!ref) return { ok: false, error: `Say which scenario to execute (use "Today" to apply the current plan). Available: ${await service.listScenarioNames(projectKey)}.` };
     const ctx = payload.context || {};
-    const res = await service.executeScenario(projectKey, ref, ctx.accountId);
+    const res = await service.executeScenario(projectKey, ref, ctx.accountId, { goal: payload.goal });
+    // The evidence in one short sentence (the same numbers go on every ticket comment).
+    const proof = `Goal: ${res.goalLabel}; ${num(res.optionsChecked)} options checked${res.certificate ? ', verified: no single move or swap makes it better' : ''}.`;
     if (res.nothingToChange) {
-      return { ok: true, summary: `Nothing to change: every work order in "${res.scenario}" is already with its planned technician.`, ...res };
+      return { ok: true, summary: `Nothing to change: every work order in "${res.scenario}" is already with its planned technician. ${proof}`, ...res };
     }
     const bad = res.results.filter((r) => !r.ok);
     // Technicians without a linked Jira user cannot be set as assignee: their tickets get a comment only.
     const split = res.commentedOnly ? ` (${res.reassigned} reassigned in Jira, ${res.commentedOnly} commented only because the planned technician has no linked Jira user)` : '';
     return {
       ok: true,
-      summary: `Applied "${res.scenario}": ${res.changed} work order(s) updated in Jira${split}, late jobs ${res.metrics.before.late} -> ${res.metrics.after.late}.${bad.length ? ` ${bad.length} could not be updated (${bad[0].error}). Undo still restores everything that changed.` : ' Undo is available.'}`,
+      summary: `Applied "${res.scenario}": ${res.changed} work order(s) updated in Jira${split}, late jobs ${res.metrics.before.late} -> ${res.metrics.after.late}. ${proof}${bad.length ? ` ${bad.length} could not be updated (${bad[0].error}). Undo still restores everything that changed.` : ' Undo is available.'}`,
       partial: bad.length > 0,
       ...res,
     };

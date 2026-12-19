@@ -3,7 +3,8 @@
  * actions and the MCP tools. The engine decides; this layer loads data, keeps
  * the scenario tree, and writes the chosen plan back to Jira.
  */
-import { solve } from './engine/solver.js';
+import { solve, GOALS, DEFAULT_GOAL } from './engine/solver.js';
+import { compareGoals } from './engine/decide.js';
 import { describeRule, validateRule } from './engine/rules.js';
 import { listStressScenarios, runStressScenario } from './engine/stress.js';
 import { buildDemoDataset } from './data/seed.js';
@@ -227,14 +228,73 @@ export async function getState(projectKey, opts = {}) {
   };
 }
 
-/** Full plan for one scenario (moves, reasons, alternatives, loads, flags). */
+// ---------------------------------------------------------------- goals and evidence
+
+/**
+ * The goal to plan for. Empty means the default ("balanced"). The id ("fewest-changes"), the
+ * label ("Fewest changes") and spaces instead of dashes are all accepted. Anything else is a
+ * friendly error that lists the valid goals, so nothing is planned or written for a typo.
+ */
+export function resolveGoal(goal) {
+  const raw = goal == null ? '' : String(goal).trim();
+  if (!raw) return GOALS.find((g) => g.id === DEFAULT_GOAL);
+  const q = raw.toLowerCase().replace(/[\s_]+/g, '-');
+  const hit = GOALS.find((g) => g.id === q || g.label.toLowerCase().replace(/\s+/g, '-') === q);
+  if (!hit) throw new Error(`Unknown goal "${raw.slice(0, 40)}". Choose one of: ${GOALS.map((g) => `${g.id} (${g.label})`).join(', ')}.`);
+  return hit;
+}
+
+/** The goals a user can pick: id, label and a one-line description. */
+export const listGoals = () => GOALS.map((g) => ({ id: g.id, label: g.label, short: g.short }));
+export { DEFAULT_GOAL };
+
+const withCommas = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+
+/**
+ * What the engine says about how it found a plan, read from the solve() result:
+ * the goal, how many candidate changes it priced, and whether the final check passed
+ * (no single move and no swap of two jobs lowers the cost). The check is only run on
+ * normal-sized sites, so `certificate` can be false for a very big one.
+ */
+/** The evidence fields stored in lastExecution and returned by execute. */
+const evidenceFields = (ev) => ({ goal: ev.goal, goalLabel: ev.goalLabel, optionsChecked: ev.optionsChecked, certificate: ev.certificate });
+
+export function evidenceOf(plan, goal) {
+  const s = plan.stats || {};
+  return { goal: goal.id, goalLabel: goal.label, optionsChecked: s.optionsChecked || 0, certificate: !!(s.certificate && s.certificate.verified) };
+}
+
+/** The one plain line added to every ticket comment, with the real numbers. */
+export function evidenceLine(ev) {
+  return `Plan chosen from ${withCommas(ev.optionsChecked)} options checked (goal: ${ev.goalLabel}).${ev.certificate ? ' Verified: no single move or swap makes it better.' : ''}`;
+}
+
+/** Full plan for one scenario (moves, reasons, alternatives, loads, flags). `opts.goal` picks the goal (default balanced). */
 export async function runScenario(projectKey, scenarioRef, opts = {}) {
+  const goal = resolveGoal(opts.goal);
   const ds = await requireDataset(projectKey);
   const tree = await getTree(projectKey);
   const node = requireScenario(tree, scenarioRef);
   const rules = effectiveRules(tree, node.id);
-  const result = solve(ds, rules, Date.now());
+  const result = solve(ds, rules, Date.now(), { goal: goal.id });
   return { scenario: { id: node.id, label: node.label, rules: rules.map((r) => describeRule(r, ds, opts.timeZone)) }, ...result };
+}
+
+/**
+ * The plan for the chosen goal plus every goal side by side (for the agent's "choices").
+ * One engine call: the plan of each goal comes from the same shared search, and the plan of
+ * the chosen goal is the same one runScenario / executeScenario give for that goal.
+ */
+export async function compareScenario(projectKey, scenarioRef, opts = {}) {
+  const goal = resolveGoal(opts.goal);
+  const ds = await requireDataset(projectKey);
+  const tree = await getTree(projectKey);
+  const node = requireScenario(tree, scenarioRef);
+  const rules = effectiveRules(tree, node.id);
+  const comparison = compareGoals(ds, rules, Date.now());
+  const chosen = comparison.options.find((o) => o.goal === goal.id);
+  const scenario = { id: node.id, label: node.label, rules: rules.map((r) => describeRule(r, ds, opts.timeZone)) };
+  return { goal, plan: { scenario, ...chosen.result }, comparison };
 }
 
 // Forge resolver functions stop after 25 seconds (the `timeoutSeconds` manifest key does not
@@ -478,7 +538,8 @@ const EXECUTE_LOCK_MS = 2 * 60 * 1000;
  *    when nothing needs to move we say so and change nothing (Undo stays available).
  *  - A second execute while one is running (or just started) is refused.
  */
-export async function executeScenario(projectKey, scenarioRef, actorAccountId) {
+export async function executeScenario(projectKey, scenarioRef, actorAccountId, opts = {}) {
+  const goal = resolveGoal(opts && opts.goal); // refuse a bad goal before anything is read or written
   const ds = await requireDataset(projectKey);
   const tree = await getTree(projectKey);
   const running = tree.lastExecution;
@@ -487,7 +548,8 @@ export async function executeScenario(projectKey, scenarioRef, actorAccountId) {
   }
   const node = requireScenario(tree, scenarioRef);
   const rules = effectiveRules(tree, node.id);
-  const plan = solve(ds, rules, Date.now());
+  const plan = solve(ds, rules, Date.now(), { goal: goal.id });
+  const evidence = evidenceOf(plan, goal);
   const todo = plan.jobs.filter((j) => j.moved || j.synthetic);
 
   if (!todo.length) {
@@ -498,7 +560,7 @@ export async function executeScenario(projectKey, scenarioRef, actorAccountId) {
       fresh.lastExecution = tree.lastExecution;
       await store.saveScenarios(projectKey, fresh);
     }
-    return { scenario: node.label, metrics: plan.metrics, results: [], nothingToChange: true, changed: 0, reassigned: 0, commentedOnly: 0, failed: 0 };
+    return { scenario: node.label, metrics: plan.metrics, ...evidenceFields(evidence), results: [], nothingToChange: true, changed: 0, reassigned: 0, commentedOnly: 0, failed: 0 };
   }
 
   const techById = Object.fromEntries(ds.technicians.map((t) => [t.id, t]));
@@ -513,6 +575,7 @@ export async function executeScenario(projectKey, scenarioRef, actorAccountId) {
   const record = (inProgress) => {
     fresh.lastExecution = {
       at: startedAt, scenario: node.label, by: actorAccountId || null,
+      goal: evidence.goal, goalLabel: evidence.goalLabel, optionsChecked: evidence.optionsChecked, certificate: evidence.certificate,
       lateBefore: plan.metrics.before.late, lateAfter: plan.metrics.after.late,
       changed: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length,
       reassigned: results.filter((r) => r.ok && r.assigned).length, commentedOnly: results.filter((r) => r.ok && !r.assigned).length,
@@ -537,7 +600,7 @@ export async function executeScenario(projectKey, scenarioRef, actorAccountId) {
       const linked = !!(to && to.accountId);
       let key = j.id;
       let created = false;
-      const commentLines = () => [`${header}: ${linked ? 'assigned to' : 'planned for'} ${to ? to.name : 'nobody (no eligible technician)'}${linked || !to ? '' : ' (not linked to a Jira user, so the assignee field is unchanged)'}.`, `Why: ${softReason(j.reason)}.`];
+      const commentLines = () => [`${header}: ${linked ? 'assigned to' : 'planned for'} ${to ? to.name : 'nobody (no eligible technician)'}${linked || !to ? '' : ' (not linked to a Jira user, so the assignee field is unchanged)'}.`, `Why: ${softReason(j.reason)}.`, evidenceLine(evidence)];
       try {
         if (j.synthetic) {
           key = await jira.createIssue({ projectKey, issueTypeId, summary: j.title, description: [`Machine: ${j.machineName} in ${j.location}.`, 'Created by Dispatch from a what-if scenario.'] });
@@ -590,7 +653,7 @@ export async function executeScenario(projectKey, scenarioRef, actorAccountId) {
   let warning = null;
   try { await store.saveDataset(projectKey, ds); } catch (e) { warning = 'Jira was updated, but Dispatch could not save its own copy of the data. Reload the Dispatch page.'; }
   const le = fresh.lastExecution;
-  return { scenario: node.label, metrics: plan.metrics, results, changed: le.changed, reassigned: le.reassigned, commentedOnly: le.commentedOnly, failed: le.failed, ...(warning ? { warning } : {}) };
+  return { scenario: node.label, metrics: plan.metrics, ...evidenceFields(evidence), results, changed: le.changed, reassigned: le.reassigned, commentedOnly: le.commentedOnly, failed: le.failed, ...(warning ? { warning } : {}) };
 }
 
 /**

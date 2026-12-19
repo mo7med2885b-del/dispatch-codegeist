@@ -44,7 +44,8 @@ resolver.define('setTodayRules', safe((req) => service.setTodayRules(projectKeyO
 resolver.define('updateSetup', safe((req) => service.updateSetup(projectKeyOf(req), req.payload || {})));
 resolver.define('listAssignableUsers', safe((req) => service.listAssignableUsers(projectKeyOf(req))));
 resolver.define('undoLastExecution', safe((req) => service.undoLastExecution(projectKeyOf(req))));
-resolver.define('executeScenario', safe((req) => service.executeScenario(projectKeyOf(req), req.payload.scenarioId, req.context.accountId)));
+// payload.goal is optional: balanced (default), fewest-changes, least-overtime or best-match. A bad goal is refused.
+resolver.define('executeScenario', safe((req) => service.executeScenario(projectKeyOf(req), req.payload.scenarioId, req.context.accountId, { goal: req.payload.goal })));
 
 export const handler = resolver.getDefinitions();
 
