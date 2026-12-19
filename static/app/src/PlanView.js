@@ -77,7 +77,10 @@ function evidenceLine(j, eligible) {
 export function PlanTable({ plan, technicians, eligibleCount }) {
   const [showAll, setShowAll] = useState(false);
   const [open, setOpen] = useState(null);
-  const rows = showAll ? plan.jobs : plan.moves;
+  const [expandAll, setExpandAll] = useState(false);
+  const all = showAll ? plan.jobs : plan.moves;
+  const FIRST = 8; // a long list pushes the rest of the page away: show the first rows, then the rest on request
+  const rows = expandAll ? all : all.slice(0, FIRST);
   const toggle = (id) => setOpen(open === id ? null : id);
   return (
     <div className="card">
@@ -150,6 +153,12 @@ export function PlanTable({ plan, technicians, eligibleCount }) {
             })}
           </tbody>
         </table>
+        </div>
+      )}
+      {all.length > FIRST && (
+        <div className="plan-more">
+          <button className="btn" onClick={() => setExpandAll(!expandAll)}>{expandAll ? `Show the first ${FIRST}` : `Show all ${all.length}`}</button>
+          {!expandAll && <span className="muted">Showing {FIRST} of {all.length}, the most urgent first.</span>}
         </div>
       )}
     </div>

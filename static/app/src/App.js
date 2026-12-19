@@ -103,7 +103,17 @@ export default function App() {
   };
 
   // ---------------------------------------------------------------- loading / errors / onboarding
-  if (fatal) return <div className="app"><Header /><div className="banner error">{fatal}</div></div>;
+  if (fatal) {
+    return (
+      <div className="app"><Header />
+        <div className="banner error row" role="alert">
+          <span>Dispatch could not load: {fatal}</span>
+          <div className="spacer" />
+          <button className="btn" onClick={() => { setFatal(null); load().catch((e) => setFatal(e.message)); }}>Try again</button>
+        </div>
+      </div>
+    );
+  }
   if (!server) return <div className="app"><Header /><Skeleton /></div>;
 
   if (!server.ready) {
@@ -318,14 +328,14 @@ export default function App() {
           <EmergencyBar dataset={dataset} todayRules={root.rules} onTry={applyToday} onClear={() => applyToday([])} />
           <Hero plan={plan} evidence={evidence} goalLabel={goalWord(goal)} solveMs={decision.ms} onStress={openStress} action={<ExecuteBar plan={plan} technicians={dataset.technicians} goal={goalWord(goal)} evidence={evidence} onExecute={execute} onSetup={() => { setTab('setup'); window.scrollTo(0, 0); }} busy={busy} />} />
           <DecisionPanel decision={decision} goal={goal} onPick={(g) => setGoalPick({ goal: g, key: decision.key })} />
+          <PlanTable plan={plan} technicians={dataset.technicians} eligibleCount={eligibleCount} />
+          <Flags flags={plan.flags} />
           <div className="section-head">
             <h3>Team today</h3>
             <span className="muted">Click a person to set when they're in, where they can go, and a job limit. The plan updates instantly.</span>
           </div>
           <TeamCards technicians={dataset.technicians} plan={plan} teamContext={server.teamContext} rules={planRules} chipsFor={(rules, id) => personChips(rules, id, fmt)} onOpen={setPanelTech} />
-          <Flags flags={plan.flags} />
           <Timeline plan={plan} technicians={dataset.technicians} outIds={outIds} onOpen={setPanelTech} />
-          <PlanTable plan={plan} technicians={dataset.technicians} eligibleCount={eligibleCount} />
         </>
       )}
 
@@ -472,7 +482,7 @@ function TeamView({ dataset, historyCount }) {
                   <td key={type}>
                     {t.certs.includes(type) ? (
                       <div className="exp-cell"><div className="exp-bar" style={{ width: `${Math.max(8, (c / max) * 100)}%` }} /><span>{c}</span></div>
-                    ) : <span className="muted">not certified</span>}
+                    ) : <span className="muted" title="Not certified for this machine type">–</span>}
                   </td>
                 );
               })}

@@ -149,6 +149,12 @@ export function Timeline({ plan, technicians, outIds, onOpen }) {
   const hours = [];
   for (let h = 0; h <= Math.floor(span / HOUR); h += 2) hours.push(start + h * HOUR);
   const uncovered = plan.jobs.filter((j) => !j.toTechId);
+  const [showIdle, setShowIdle] = useState(false);
+  // A person with no jobs and no change today only adds an empty line: fold them away.
+  const busyRow = (t) => outIds.includes(t.id) || plan.jobs.some((j) => j.toTechId === t.id)
+    || plan.rules.some((r) => r.techId === t.id);
+  const rowsShown = showIdle ? technicians : technicians.filter(busyRow);
+  const idleCount = technicians.length - technicians.filter(busyRow).length;
 
   return (
     <div className="card">
@@ -162,7 +168,7 @@ export function Timeline({ plan, technicians, outIds, onOpen }) {
             {hours.map((h) => <span key={h} className="tl-tick" style={{ left: pctOf(h) }}>{fmtTime(new Date(h).toISOString())}</span>)}
           </div>
         </div>
-        {technicians.map((t) => {
+        {rowsShown.map((t) => {
           const jobs = plan.jobs.filter((j) => j.toTechId === t.id);
           const out = outIds.includes(t.id);
           const load = plan.techLoads.find((l) => l.techId === t.id);
@@ -199,6 +205,7 @@ export function Timeline({ plan, technicians, outIds, onOpen }) {
           </div>
         )}
       </div>
+      {idleCount > 0 && <button type="button" className="btn subtle" onClick={() => setShowIdle(!showIdle)}>{showIdle ? 'Hide people with no jobs' : `Show ${idleCount} ${idleCount === 1 ? 'person' : 'people'} with no jobs`}</button>}
       <div className="muted">Blocks are repair jobs in the order each person works them; ticks are SLA deadlines. Hover a block for the reason.</div>
     </div>
   );

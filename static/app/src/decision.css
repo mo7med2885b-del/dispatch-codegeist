@@ -76,3 +76,23 @@
 .why-evidence { margin-top: 4px; font-size: 12px; color: var(--c-subtlest); }
 .alts-list { margin: 6px 0; padding-left: 18px; }
 .alts-list li { margin: 2px 0; }
+
+/* ---------- polish: spacing scale 4 / 8 / 12 / 16 / 24 / 32, one card style, one title style ---------- */
+.app { max-width: 1360px; margin: 0 auto; padding: 16px 24px 96px; }
+.app .card { padding: 20px; border-radius: 12px; margin-bottom: 24px; }
+.app .tree-layout > div:last-child .card { padding: 16px; margin-bottom: 12px; }
+.app .tree-layout > div:last-child .card:last-child { margin-bottom: 0; }
+.app .hero { border-radius: 12px; margin-bottom: 24px; padding: 24px; }
+.app .hero-headline { min-height: 2.6em; }
+.app .team-grid { margin-bottom: 24px; }
+.app .section-head { margin: 8px 0 12px; }
+.app .section-head h3 { font-size: 18px; font-weight: 700; }
+.app .card h3 { font-size: 16px; font-weight: 700; }
+.app .emerg { margin-bottom: 16px; }
+.app .tabs { margin-bottom: 24px; }
+.app .tech-card { border-radius: 12px; }
+.app .banner { border-radius: 8px; }
+.plan-more { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+.tl + .btn { margin-top: 4px; }
+.app .sx-two { align-items: stretch; margin-bottom: 24px; }
+.app .sx-two > .card { margin-bottom: 0; }

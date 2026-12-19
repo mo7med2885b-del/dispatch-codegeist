@@ -242,7 +242,7 @@ export function StressPanel({ stress, dataset, api }) {
   const sum = done ? run.summary : null;
   const worst = sum ? sum.worst.filter((r) => r.verdict !== 'safe') : [];
   const pct = total ? Math.round((doneCount / total) * 100) : 0;
-  const folded = done && !expanded;
+  const folded = !run || (done && !expanded);
   const perFailure = sum && sum.scenarios ? Math.round(sum.totalOptionsChecked / sum.scenarios) : 0;
   const worstOne = worst.length ? worst[0] : null;
 
