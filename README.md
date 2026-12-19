@@ -73,8 +73,8 @@ The engine is plain code with no AI. It never breaks four hard rules: the techni
 | **Forge** | Hosts everything: Custom UI resource, backend functions, `nodejs24.x` runtime. |
 | **Jira Service Management** | `jiraServiceManagement:queuePage` module adds the Dispatch page to each service space. Live JSM SLA breach times can replace the demo due times (Setup > SLA due times). |
 | **Jira REST** | Creates work orders, assigns them, adds comments, searches status with JQL, lists assignable users and reads the user's timezone. All calls use `asUser()`. |
-| **Rovo agent + actions** | Agent `Dispatch` with five actions: overview, simulate, explain, execute, undo. Execute and undo run only after you confirm. |
-| **`rovo:mcp`** | The same five actions are published as MCP tools, so any MCP-compatible assistant can plan and apply. |
+| **Rovo agent + actions** | Agent `Dispatch` with six actions: overview, simulate, explain, execute, undo, stress test. Execute and undo run only after you confirm. |
+| **`rovo:mcp`** | The same six actions are published as MCP tools (`dispatch-overview`, `dispatch-simulate`, `dispatch-explain`, `dispatch-execute`, `dispatch-undo`, `dispatch-stress-test`), so any MCP-compatible assistant can plan, stress test and apply. |
 | **Teamwork Graph** | Queries each linked technician's open work items across all spaces and their teams. Each open outside item adds 0.5 hours to that person's day, up to 3 hours. |
 | **Forge KVS** | Stores the dataset, the scenario tree, the last execution (for undo) and the active space. |
 
@@ -94,6 +94,20 @@ The engine is plain code with no AI. It never breaks four hard rules: the techni
 
 The **stress test** is in the Dispatch UI (What-if tab). It asks "what if this person is out all day?" for every technician and "what if this machine fails now?" for every machine. The planning engine answers each question in the browser, and each answer is rated safe, watch or danger. The test lists the danger cases and the single points of failure (a certification that too few people hold).
 
+The same test is a Rovo action and MCP tool, **`dispatch-stress-test`** (agent action name: "Stress test the site"). Ask the agent "What would break if any single technician or machine failed?". It runs every one of those failures through the engine on the server and returns a short answer, not one row per failure:
+
+| Part | What it holds |
+|---|---|
+| Input `space` | Optional service space key. |
+| Input `addToTree` | Optional true or false. When true, the worst danger cases (then watch cases) are added as what-if branches under Today, never over the 3-branch limit and never twice. Nothing is deleted. If Today is full, the answer says so. |
+| `scenarios`, `optionsChecked` | How many failures were simulated and the real number of options the engine checked. |
+| `safe`, `watch`, `danger` | Counts by verdict. |
+| `worst` | The 3 worst failures: label, kind, verdict, critical and total late jobs after the best plan, unassigned jobs, jobs moved, up to 2 flags. |
+| `singlePointsOfFailure` | Skills that only one or two available people hold, with their names and the number of machines of that type. |
+| `tree` | `added` (labels of the branches added) and an optional `note`. |
+
+On the demo company it simulates 78 failures in about a second. The agent only reports what the engine returned. It never changes the rules.
+
 On the demo company, 34 of the 36 "one technician out" days still end with no late job. The two exceptions are the two controls engineers: only they are certified for controls, so when one is out, critical controls jobs stay late. A test checks this (`test/seed-demo.test.mjs`).
 
 How fast is the engine? These are real numbers from `node test/perf.mjs --big` (Node 26, one Windows laptop; times vary by machine). Each run includes the explanation for every job.
@@ -106,7 +120,7 @@ How fast is the engine? These are real numbers from `node test/perf.mjs --big` (
 | 300 | 1,000 | 1.8 s | exact | 190 -> 0 |
 | 1,002 | 3,340 | 3.8 s | repair | 637 -> 0 |
 
-The first row is the demo company. The other rows are **generated copies of a small test site** (6 people and 20 jobs per copy, about 5% of the people out), made to measure speed. They are not customer data. The engine counts the options it checks (23,990 for the demo company hero scenario) and the app shows that number.
+The first row is the demo company. The other rows are **generated copies of the small test site** (6 people and 20 jobs per copy, about 5% of the people out), made to measure speed. They are not customer data. The benchmark button in the UI is different: it makes renamed copies of the demo company that is loaded. The engine counts the options it checks (23,990 for the demo company hero scenario) and the app shows that number.
 
 ## Project structure
 
@@ -184,8 +198,8 @@ On `localhost` the UI uses a built-in mock of the backend with the demo dataset.
 - Demo technicians take the names of the first users of your site. Link them to the right people in Setup before you execute a plan on real tickets. Technicians without a linked Jira user are only commented on: Execute does not change the Jira assignee for them.
 - Outside work from Teamwork Graph is an estimate (0.5 hours per open item, capped at 3 hours), not a measured duration.
 - Scenarios go two levels deep, with at most three branches each.
-- For very large sites (from 1,200 open jobs) the engine switches to a faster repair search. In our measurements its plans cost about 6% to 22% more than the exact search, and the demo company always uses the exact search.
-- The larger sizes in the speed table are generated copies of a small test site, not customer data.
+- For very large sites (from 1,200 open jobs) the engine switches to a faster repair search. In our tests, repair mode found a plan about 7% costlier than the exact search on a mid-size generated site; exact search is used whenever it is fast enough. The demo company always uses the exact search.
+- The larger sizes in the speed table are generated copies of the small test site (6 people, 20 jobs), not customer data. The benchmark button in the UI is different: it makes renamed copies of the demo company that is loaded.
 
 ## Next
 
