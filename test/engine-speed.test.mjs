@@ -56,7 +56,7 @@ test('stats: honest, deterministic, no clock; 3-argument call still works', () =
   const a = solve(demo, [{ type: 'techOut', techId: 'T2' }], NOW);
   const b = solve(demo, [{ type: 'techOut', techId: 'T2' }], NOW, {});
   assert.deepStrictEqual(a, b, 'solving twice must give the same result, stats included');
-  assert.deepStrictEqual(Object.keys(a.stats).sort(), ['eligiblePairs', 'jobs', 'mode', 'optionsChecked', 'people', 'planCost', 'rounds']);
+  assert.deepStrictEqual(Object.keys(a.stats).sort(), ['eligiblePairs', 'jobs', 'mode', 'options', 'optionsChecked', 'people', 'planCost', 'rounds']);
   assert.strictEqual(a.stats.mode, 'exact');
   assert.strictEqual(a.stats.people, demo.technicians.length);
   assert.strictEqual(a.stats.jobs, a.jobs.length);

@@ -11,6 +11,32 @@
  *
  * Same input (including `now`) always gives the same output. Ties break by id.
  *
+ * WHAT "OPTIONS CHECKED" MEANS (exact definition, counted inside the engine, no clock):
+ *   One option = one candidate change to the plan that the engine priced. Four kinds:
+ *     placements : "put job J on technician T" while building a plan (greedy start, or
+ *                  placing jobs nobody covers). One per eligible technician with room.
+ *     moves      : "move job J (from its owner, or from nobody) to technician T" in the search.
+ *     swaps      : "jobs A and B trade owners" in the search.
+ *     explained  : "what if technician T did job J instead" for the "why not them" lines
+ *                  (every other eligible technician, for every job, in the final plan).
+ *   stats.options = { placements, moves, swaps, explained } and
+ *   stats.optionsChecked = placements + moves + swaps + explained (exact sum).
+ *   A candidate is priced at most once for a given state of the plan: the engine remembers what it
+ *   priced since the last change (a swap of A and B is the same candidate as a swap of B and A).
+ *   After the plan changes, the same candidate is priced (and counted) again, because its cost
+ *   is then different. Re-pricing the winner only to apply it is NOT counted (same option).
+ *   One option costs one or two technician-day simulations (the touched technicians).
+ *   Not counted: the baseline pricing of each technician, the "keep as is" evaluation,
+ *   and the verification pass (counted separately in stats.certificate).
+ *   `opts.onPrice(event)` is called once for every priced candidate (also the verification
+ *   ones), so tests can recount independently of these counters.
+ *
+ * WHAT THE ENGINE CAN AND CANNOT SAY ABOUT THE PLAN:
+ *   It does NOT prove the plan is the best possible one (that problem is far too big).
+ *   It reports the best plan it FOUND, and in exact mode it VERIFIES that no single job move to
+ *   another eligible technician and no swap of two jobs between two technicians lowers the cost
+ *   (see stats.certificate).
+ *
  * How it stays fast: the cost of a plan is the SUM of one cost per technician (each
  * technician's day is simulated from their own sorted job list) plus a penalty for every
  * job nobody does. So moving a job, or swapping two jobs, only needs to re-price the
@@ -277,7 +303,26 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
     cost[ti] = price(ti, lists[ti]);
     lateOf[ti] = side.late;
   }
-  let optionsChecked = 0;
+  // Options counted by kind (see the definition in the header). `planVersion` goes up every time the
+  // plan changes, so a test can see that one candidate is not priced twice for the same plan.
+  const options = { placements: 0, moves: 0, swaps: 0, explained: 0 };
+  let planVersion = 0;
+  const onPrice = opts && typeof opts.onPrice === 'function' ? opts.onPrice : null;
+  // What was already priced for the CURRENT plan (cleared whenever the plan changes). Pricing the same
+  // candidate again for the same plan would give the same number, so it is skipped and not counted.
+  const memo = { version: -1, moves: new Map(), swaps: new Set() };
+  const memoFresh = () => {
+    if (memo.version !== planVersion) {
+      memo.version = planVersion;
+      memo.moves.clear();
+      memo.swaps.clear();
+    }
+  };
+  /** Count one priced candidate and tell the optional test hook about it. */
+  function countOption(kind, ji, ti, jb, delta) {
+    options[kind]++;
+    if (onPrice) onPrice({ kind, jobId: jobs[ji].id, techId: techs[ti].id, otherJobId: jb >= 0 ? jobs[jb].id : null, delta, version: planVersion, round: rounds });
+  }
   let rounds = 0;
   const hasRoom = (ti) => techs[ti].maxJobs == null || lists[ti].length < techs[ti].maxJobs;
 
@@ -285,8 +330,7 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
   const pending = { a: -1, la: null, ca: 0, lateA: 0, b: -1, lb: null, cb: 0, lateB: 0 };
 
   /** Price "job ji goes to technician ti". Returns the change in total plan cost. */
-  function priceMove(ji, ti) {
-    optionsChecked++;
+  function priceMove(ji, ti, counted = true) {
     const from = owner[ji];
     pending.b = ti;
     pending.lb = addJob(lists[ti], ji);
@@ -297,10 +341,14 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
       pending.la = removeJob(lists[from], ji);
       pending.ca = price(from, pending.la);
       pending.lateA = side.late;
-      return pending.ca + pending.cb - cost[from] - cost[ti];
+      const delta = pending.ca + pending.cb - cost[from] - cost[ti];
+      if (counted) countOption('moves', ji, ti, -1, delta);
+      return delta;
     }
     pending.a = -1;
-    return pending.cb - cost[ti] - unCost[ji];
+    const delta = pending.cb - cost[ti] - unCost[ji];
+    if (counted) countOption('moves', ji, ti, -1, delta);
+    return delta;
   }
   function applyMove(ji) {
     if (pending.a >= 0) {
@@ -312,11 +360,11 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
     cost[pending.b] = pending.cb;
     lateOf[pending.b] = pending.lateB;
     owner[ji] = pending.b;
+    planVersion++;
   }
 
   /** Price "jobs ja and jb trade owners". Returns the change in total plan cost. */
   function priceSwap(ja, jb) {
-    optionsChecked++;
     const ta = owner[ja];
     const tb = owner[jb];
     pending.a = ta;
@@ -327,7 +375,9 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
     pending.lb = addJob(removeJob(lists[tb], jb), ja);
     pending.cb = price(tb, pending.lb);
     pending.lateB = side.late;
-    return pending.ca + pending.cb - cost[ta] - cost[tb];
+    const delta = pending.ca + pending.cb - cost[ta] - cost[tb];
+    countOption('swaps', ja, ta, jb, delta);
+    return delta;
   }
   function applySwap(ja, jb) {
     const ta = pending.a;
@@ -340,6 +390,7 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
     lateOf[tb] = pending.lateB;
     owner[ja] = tb;
     owner[jb] = ta;
+    planVersion++;
   }
 
   /** Greedy: give job `ji` to the technician where the plan gets cheapest. */
@@ -348,8 +399,8 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
     let bestDelta = 0;
     for (const ti of el[ji]) {
       if (!hasRoom(ti)) continue;
-      optionsChecked++;
       const delta = price(ti, addJob(lists[ti], ji)) - cost[ti];
+      countOption('placements', ji, ti, -1, delta);
       if (best < 0 || delta < bestDelta - TIE) {
         best = ti;
         bestDelta = delta;
@@ -361,6 +412,7 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
       lateOf[best] = side.late;
       lists[best] = next;
       owner[ji] = best;
+      planVersion++;
     }
   }
 
@@ -372,10 +424,13 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
       for (let ji = 0; ji < J; ji++) {
         for (const ti of el[ji]) {
           if (owner[ji] === ti || !hasRoom(ti)) continue;
-          if (priceMove(ji, ti) < -MIN_GAIN) {
+          memoFresh();
+          if (memo.moves.has(ji * T + ti)) continue; // already priced for this plan: not better
+          const delta = priceMove(ji, ti);
+          if (delta < -MIN_GAIN) {
             applyMove(ji);
             improved = true;
-          }
+          } else memo.moves.set(ji * T + ti, delta);
         }
       }
       for (let a = 0; a < J; a++) {
@@ -384,10 +439,12 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
           const tb = owner[b];
           if (ta < 0 || tb < 0 || ta === tb) continue;
           if (!elig[a * T + tb] || !elig[b * T + ta]) continue;
+          memoFresh();
+          if (memo.swaps.has(a * J + b)) continue; // already priced for this plan: not better
           if (priceSwap(a, b) < -MIN_GAIN) {
             applySwap(a, b);
             improved = true;
-          }
+          } else memo.swaps.add(a * J + b);
         }
       }
       if (!improved) break;
@@ -412,7 +469,12 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
         const others = [];
         for (const ti of el[ji]) {
           if (owner[ji] === ti || !hasRoom(ti)) continue;
-          const delta = priceMove(ji, ti);
+          memoFresh();
+          let delta = memo.moves.get(ji * T + ti);
+          if (delta === undefined) {
+            delta = priceMove(ji, ti);
+            memo.moves.set(ji * T + ti, delta);
+          }
           if (delta < bestDelta - TIE) {
             bestDelta = delta;
             bestTi = ti;
@@ -420,8 +482,7 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
           others.push([delta, ti]);
         }
         if (bestTi >= 0) {
-          priceMove(ji, bestTi); // refill `pending` for the winner
-          optionsChecked--; // that was the same option, not a new one
+          priceMove(ji, bestTi, false); // refill `pending` for the winner (same option, not counted again)
           applyMove(ji);
           improved = true;
           continue;
@@ -435,6 +496,10 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
           const tb = others[k][1];
           for (const jb of lists[tb].slice()) {
             if (!elig[jb * T + from]) continue;
+            memoFresh();
+            const pairKey = Math.min(ji, jb) * J + Math.max(ji, jb);
+            if (memo.swaps.has(pairKey)) continue; // the mirrored swap was priced for this plan: not better
+            memo.swaps.add(pairKey);
             if (priceSwap(ji, jb) < -MIN_GAIN) {
               applySwap(ji, jb);
               improved = true;
@@ -450,6 +515,7 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
 
   /** Start from today's owners: everyone keeps their jobs when they may still do them. */
   function warmStart() {
+    planVersion++;
     for (let ti = 0; ti < T; ti++) lists[ti] = [];
     owner.fill(-1);
     const uncovered = [];
@@ -495,6 +561,7 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
         cost.set(savedCost);
         lateOf.set(savedLate);
         owner.set(savedOwner);
+        planVersion++;
       }
     }
   } else {
@@ -546,12 +613,12 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
     if (toIdx >= 0) ownerWithout = price(toIdx, removeJob(lists[toIdx], ji));
     for (const ti of el[ji]) {
       if (ti === toIdx) continue;
-      optionsChecked++;
       const withJob = price(ti, addJob(lists[ti], ji), ji);
       const extra =
         toIdx >= 0
           ? ownerWithout + withJob - cost[toIdx] - cost[ti]
           : withJob - cost[ti] - unCost[ji];
+      countOption('explained', ji, ti, -1, extra);
       alternatives.push({
         techId: techs[ti].id,
         name: techs[ti].name,
@@ -605,6 +672,6 @@ export function solve(dataset, rules = [], now = Date.now(), opts = {}) {
     techLoads: techs.map((t, ti) => ({ techId: t.id, name: t.name, available: t.available, ...afterOut.load[ti] })),
     flags,
     // Counted inside the engine, no clock: the same input always gives the same numbers.
-    stats: { optionsChecked, rounds, mode, people: T, jobs: J, eligiblePairs, planCost: Math.round(planCost * 100) / 100 },
+    stats: { optionsChecked: options.placements + options.moves + options.swaps + options.explained, options, rounds, mode, people: T, jobs: J, eligiblePairs, planCost: Math.round(planCost * 100) / 100 },
   };
 }
