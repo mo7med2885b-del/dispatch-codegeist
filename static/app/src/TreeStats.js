@@ -67,7 +67,7 @@ export function EngineProof({ node }) {
         Engine proof
       </span>
       {items.map((i) => (
-        <span key={i.key} className={`tree-proof-item ${i.hero ? 'hero' : ''}`} aria-hidden="true">
+        <span key={i.key} className={`tree-proof-item ${i.hero ? 'big' : ''}`} aria-hidden="true">
           <strong><CountUp value={i.value} /></strong> {i.label}
         </span>
       ))}

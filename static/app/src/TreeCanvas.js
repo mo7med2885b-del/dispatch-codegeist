@@ -1,10 +1,10 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { bestNode, verdictOf, verdictText, pathIds, isAi, isStress, prefersReducedMotion } from './TreeCommon';
 import { EngineProof } from './TreeStats';
 
 // Sizes are in SVG units. The svg scales to the card width (viewBox), so these are relative.
 const R = 30; // circle radius
-const COL = 140; // width of one leaf column
+const COL = 124; // width of one leaf column
 const ROW = 178; // distance between levels
 const PAD_X = 16;
 const TOP = 52; // room above the first circle for the ring and tags
@@ -135,6 +135,7 @@ function Tip({ node, best, tip }) {
  */
 export function TreeCanvas({ nodes, selectedId, onSelect }) {
   const wrapRef = useRef(null);
+  const scrollRef = useRef(null);
   const [tip, setTip] = useState(null);
   const empty = nodes.length <= 1;
   const { pos, width, height } = useMemo(() => layout(nodes, empty), [nodes, empty]);
@@ -143,6 +144,16 @@ export function TreeCanvas({ nodes, selectedId, onSelect }) {
   const captions = useMemo(() => Object.fromEntries(nodes.map((n) => [n.id, captionOf(n)])), [nodes]);
   const byId = useMemo(() => Object.fromEntries(nodes.map((n) => [n.id, n])), [nodes]);
   const selectedNode = byId[selectedId] || nodes[0];
+
+  // When the tree is wider than the card, keep the selected circle in view.
+  useEffect(() => {
+    const sc = scrollRef.current;
+    const el = sc && sc.querySelector('.tree-node.selected .t-disc');
+    if (!sc || !el || sc.scrollWidth <= sc.clientWidth) return;
+    const s = sc.getBoundingClientRect();
+    const d = el.getBoundingClientRect();
+    sc.scrollTo({ left: sc.scrollLeft + (d.left + d.width / 2 - s.left) - sc.clientWidth / 2, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+  }, [selectedId, nodes.length]);
 
   const showTip = (id, el) => {
     const wrap = wrapRef.current;
@@ -170,8 +181,8 @@ export function TreeCanvas({ nodes, selectedId, onSelect }) {
       </div>
       <EngineProof node={selectedNode} />
       <div className="tree-wrap" ref={wrapRef} onMouseLeave={() => setTip(null)}>
-        <div className="tree-scroll" onScroll={() => setTip(null)}>
-          <svg className="tree-svg" viewBox={`0 0 ${width} ${height}`} style={{ minWidth: Math.min(width, Math.round(width * 0.8)), maxWidth: width }} role="group" aria-label="What-if scenario tree">
+        <div className="tree-scroll" ref={scrollRef} onScroll={() => setTip(null)}>
+          <svg className="tree-svg" viewBox={`0 0 ${width} ${height}`} style={{ minWidth: Math.min(width, Math.round(width * 0.72)), maxWidth: width }} role="group" aria-label="What-if scenario tree">
             {edges.map((n) => {
               const a = pos[n.parentId];
               const b = pos[n.id];
