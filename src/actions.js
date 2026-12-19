@@ -315,3 +315,40 @@ export async function undo(payload = {}) {
     };
   } catch (e) { return fail(e); }
 }
+
+const num = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+const bool = (v) => {
+  if (v == null || v === '') return false;
+  if (typeof v === 'boolean') return v;
+  const s = String(v).trim().toLowerCase();
+  if (['true', 'yes', 'y', '1'].includes(s)) return true;
+  if (['false', 'no', 'n', '0'].includes(s)) return false;
+  throw new Error('addToTree must be true or false.');
+};
+
+/** CREATE: stress test every single failure; with addToTree it also adds the worst ones as what-if branches. */
+export async function stressTest(payload = {}) {
+  try {
+    if (payload != null && (typeof payload !== 'object' || Array.isArray(payload))) {
+      return { ok: false, error: 'The stress test takes an optional space and an optional addToTree (true or false).' };
+    }
+    payload = payload || {};
+    const addToTree = bool(payload.addToTree);
+    const projectKey = await projectFor(payload);
+    const r = await service.runStressTest(projectKey, { addToTree, top: 3 });
+    const w = r.worst[0];
+    const thin = r.singlePointsOfFailure[0];
+    const worstText = w && w.verdict === 'danger'
+      ? ` Worst: "${w.label}" leaves ${w.criticalLateAfter} critical job(s) late (${w.lateAfter} late in total, ${w.unassigned} with nobody to do them).`
+      : ' No single failure leaves a critical job late or a job without a technician.';
+    const thinText = thin ? ` Only ${thin.people.length} ${thin.people.length === 1 ? 'person is' : 'people are'} certified for ${thin.skill} work${thin.people.length ? ` (${thin.people.join(', ')})` : ''}.` : '';
+    const treeText = r.tree.added.length ? ` Added to the scenario tree: ${r.tree.added.join('; ')}.` : '';
+    const noteText = r.tree.note ? ` ${r.tree.note}` : '';
+    return {
+      ok: true,
+      summary: `${r.scenarios} failures simulated, ${num(r.optionsChecked)} options checked: ${r.danger} danger, ${r.watch} watch, ${r.safe} safe.${worstText}${thinText}${treeText}${noteText}`,
+      space: projectKey,
+      ...r,
+    };
+  } catch (e) { return fail(e); }
+}

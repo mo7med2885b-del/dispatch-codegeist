@@ -18,12 +18,14 @@ modules:
         - What if Ali, Rami and Dalia are out and Chiller 1 fails?
         - Dina arrives at 11:00 and Ali leaves at 2pm. Re-plan the day.
         - Why did this work order go to that technician?
+        - What would break if any single technician or machine failed?
       actions:
         - dispatch-overview
         - dispatch-simulate
         - dispatch-explain
         - dispatch-execute
         - dispatch-undo
+        - dispatch-stress-test
 
   # The same actions as tools for any MCP-compatible AI assistant
   rovo:mcp:
@@ -35,6 +37,7 @@ modules:
         - dispatch-explain
         - dispatch-execute
         - dispatch-undo
+        - dispatch-stress-test
 
   action:
     - key: dispatch-overview
@@ -149,6 +152,24 @@ modules:
           required: false
           description: Optional Jira service space (project) key.
 
+    - key: dispatch-stress-test
+      name: Stress test the site
+      function: stressTest
+      # CREATE, like dispatch-simulate: with addToTree this action writes what-if branches to
+      # the scenario tree. Without addToTree it only reads and computes.
+      actionVerb: CREATE
+      description: Simulates every single failure (each technician out, each machine down) with the real engine. Returns safe, watch and danger counts, the worst failures and skills only one or two people have. Can add the worst as what-if branches.
+      inputs:
+        addToTree:
+          title: Add worst failures to the tree
+          type: boolean
+          required: false
+          description: Also add the worst failures as what-if branches
+        space:
+          title: Service space key
+          type: string
+          required: false
+          description: Optional Jira service space (project) key.
   function:
     - key: resolver
       handler: index.handler
@@ -162,6 +183,8 @@ modules:
       handler: index.execute
     - key: undo
       handler: index.undo
+    - key: stressTest
+      handler: index.stressTest
 
 resources:
   - key: main

@@ -49,4 +49,4 @@ resolver.define('executeScenario', safe((req) => service.executeScenario(project
 export const handler = resolver.getDefinitions();
 
 // Rovo agent actions + MCP tools live in actions.js
-export { overview, simulate, explain, execute, undo } from './actions.js';
+export { overview, simulate, explain, execute, undo, stressTest } from './actions.js';

@@ -5,6 +5,7 @@
  */
 import { solve } from './engine/solver.js';
 import { describeRule, validateRule } from './engine/rules.js';
+import { listStressScenarios, runStressScenario } from './engine/stress.js';
 import { buildDemoDataset } from './data/seed.js';
 import * as jira from './data/jira.js';
 import * as store from './data/store.js';
@@ -729,4 +730,79 @@ export async function makeRoomForAiScenario(projectKey, parentRef) {
   return victim.label;
 }
 
+// ---------------------------------------------------------------- stress test (for the agent)
+
+const STRESS_MAX_TOP = 5; // how many worst failures the compact answer lists
+const THIN_COVERAGE = 2; // a skill held by this many available people or fewer is reported
+
+/** Skills (machine types) that only a few available people can do, fewest people first. Names, not ids. */
+function thinSkills(ds) {
+  const byType = new Map();
+  for (const m of ds.machines || []) byType.set(m.type, (byType.get(m.type) || 0) + 1);
+  const out = [];
+  for (const [skill, machines] of byType) {
+    const people = (ds.technicians || []).filter((t) => t.available !== false && (t.certs || []).includes(skill)).map((t) => t.name);
+    if (people.length <= THIN_COVERAGE) out.push({ skill, people, machines });
+  }
+  return out.sort((a, b) => a.people.length - b.people.length || b.machines - a.machines || (a.skill < b.skill ? -1 : 1));
+}
+
+/** The flags that matter most for a failure first: jobs nobody can do, then critical jobs still late. */
+const topFlags = (flags) => {
+  const rank = (f) => (/no eligible technician/.test(f) ? 0 : /is still late/.test(f) ? 1 : 2);
+  return flags.map((f, i) => ({ f, i })).sort((a, b) => rank(a.f) - rank(b.f) || a.i - b.i).slice(0, 2).map((x) => x.f);
+};
+
+/**
+ * Stress test: "what if this one technician is out all day?" for every technician and
+ * "what if this machine fails now?" for every machine, each on top of today's rules, each
+ * answered by the real solver. Returns a compact answer (counts, the worst few, thin skills),
+ * never one row per scenario. With addToTree, the worst danger cases (then watch cases) become
+ * what-if branches under Today (createdBy 'stress'). The tree is never made to overflow: when
+ * Today has no free branch the answer says so in tree.note.
+ * Time: the demo company (78 scenarios) takes about 1 s, far below the 25 s Forge limit.
+ */
+export async function runStressTest(projectKey, { addToTree = false, top = 3 } = {}) {
+  const ds = await requireDataset(projectKey);
+  const tree = await getTree(projectKey);
+  const todayRules = tree.nodes[0].rules || [];
+  const limit = Math.min(STRESS_MAX_TOP, Math.max(1, Math.floor(Number(top)) || 3));
+  const now = Date.now();
+  const taken = new Set(todayRules.map((r) => JSON.stringify(r))); // that person is already out today
+  const scenarios = listStressScenarios(ds).filter((s) => !taken.has(JSON.stringify(s.rules[0])));
+  const results = scenarios.map((s) => ({ ...runStressScenario(ds, { ...s, rules: [...todayRules, ...s.rules] }, now), rules: s.rules }));
+  const count = (v) => results.filter((r) => r.verdict === v).length;
+  const bySeverity = (a, b) => b.severity - a.severity || (a.id < b.id ? -1 : 1);
+  const worst = results.slice().sort(bySeverity).slice(0, limit).map((r) => ({
+    label: r.label, kind: r.kind, verdict: r.verdict,
+    criticalLateAfter: r.metrics.after.criticalLate, lateAfter: r.metrics.after.late, unassigned: r.metrics.after.unassigned,
+    moved: r.movedCount, flags: topFlags(r.flags),
+  }));
+  const out = {
+    scenarios: results.length,
+    optionsChecked: results.reduce((sum, r) => sum + r.optionsChecked, 0),
+    safe: count('safe'), watch: count('watch'), danger: count('danger'),
+    worst,
+    singlePointsOfFailure: thinSkills(ds),
+    tree: { added: [] },
+  };
+  if (!addToTree) return out;
+
+  const wanted = results.filter((r) => r.verdict !== 'safe').sort((a, b) => (a.verdict === b.verdict ? bySeverity(a, b) : a.verdict === 'danger' ? -1 : 1));
+  if (!wanted.length) { out.tree.note = 'No failure is a danger or a watch case, so no what-if branch was added.'; return out; }
+  const sameRule = (n, r) => JSON.stringify(n.rules) === JSON.stringify(r.rules);
+  const fresh = wanted.filter((r) => !tree.nodes.some((n) => sameRule(n, r)));
+  const room = MAX_CHILDREN - tree.nodes.filter((n) => n.parentId === tree.nodes[0].id).length;
+  if (!fresh.length) { out.tree.note = 'The worst failures are already in the scenario tree, so nothing new was added.'; return out; }
+  if (room <= 0) { out.tree.note = `Today already has ${MAX_CHILDREN} what-if branches, so none were added. Delete one on the Plan tab and ask again.`; return out; }
+  for (const r of fresh.slice(0, Math.min(limit, room))) {
+    try {
+      const node = await createScenario(projectKey, { parentId: tree.nodes[0].id, label: r.label, rules: r.rules, createdBy: 'stress' });
+      out.tree.added.push(node.label);
+    } catch (e) { out.tree.note = `Could not add "${r.label}": ${String(e.message).slice(0, 160)}`; break; }
+  }
+  const wantedCount = Math.min(limit, fresh.length);
+  if (!out.tree.note && out.tree.added.length < wantedCount) out.tree.note = `Only ${room} free branch(es) under Today, so ${out.tree.added.length} were added.`;
+  return out;
+}
 export { requireDataset };
