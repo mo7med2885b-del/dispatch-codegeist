@@ -9,35 +9,25 @@
 ![MCP](https://img.shields.io/badge/MCP-rovo%3Amcp-36B37E)
 ![Teamwork Graph](https://img.shields.io/badge/Teamwork%20Graph-Forge%20Preview-FF991F)
 
-Dispatch is a Forge app for maintenance managers who run their work orders in Jira Service Management (JSM) on Jira Cloud. It adds a **Dispatch** page to every service space's queues. Dispatch is a decision layer for Jira Service Management: Teamwork Graph context goes in, a deterministic planning engine (same input, same plan) assigns open work orders to certified technicians under hard rules, Rovo and any MCP-compatible AI assistant can ask for plans and explain them, a human approves, and Jira moves. Built for Codegeist 2026, track **Apps for Specialized Industries**, with the bonus **Best app with Atlassian MCP**.
-
+Dispatch is a Forge app for maintenance managers who run work orders in Jira Service Management (JSM). It adds a **Dispatch** page to every service space's queues. It is a decision layer for JSM: Teamwork Graph context goes in, a deterministic engine (same input, same plan) assigns open work orders to certified technicians under hard rules, Rovo and any MCP-compatible assistant can ask for plans and explain them, a person approves, and Jira moves. Built for Codegeist 2026, track **Apps for Specialized Industries**, with the bonus **Best app with Atlassian MCP**.
 ## Try it
 
-Judges install Dispatch from the Forge install link. No account or service beyond a Jira site is needed.
+Install Dispatch on any Jira site with Jira Service Management: [install link](https://developer.atlassian.com/console/install/50d856b8-dbc8-43b6-a488-bb3c6e969477?signature=AYABeDtQwLBl%2BIydmJ7pLy6tqkcAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBnMRRt1L5QTd7VR04DTM9XgAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDE79tCcJSc3zVdrlagIBEIA7MITNc%2BO97RkfAUaKgD6e%2BPNaop0phXm6Py2tJGA7FUels4b046%2BRJHBsWkfFI9VXndZPzIKlNkvXIyMAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgHTr%2FoYaDve%2F2ZO7xjVs18WAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQM3g25alJT45U2B8uuAgEQgDvc%2FeqzQn2d1pFnqMiscR%2BqiFKHG9mdw4mmjwVDy1A5FEXZVTNNWjDclbqGOwjux3IdWVynbPdOr9vbYQAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAZjEiuEpvN3KnHMAkj7ciXAAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAwSx3SFKaKVflLKQV4CARCAO3DXu11ynTOXg%2FUft2%2BYRxSa5%2BObshSsMC7%2BRBJWCy9GLH4bTs%2F9vgWDmRvMqTs01kW0pxDQV%2Bu%2Buqe9AgAAAAAMAAAQAAAAAAAAAAAAAAAAAODo50nqXBCrBoKmqzM7LxL%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADItMpj0Xt8X3rEPu0bqCjwGf6aTBofyRXqifFkGu%2B2M6JgodrsIQMOktcrMWgj6hBveXywcaZnTRMrz5eEOS61Ca%2Bw%3D&product=jira). No other account or service is needed.
 
-<!-- TODO: add the Forge install link here before submission. Placeholder: <INSTALL LINK: to be added> -->
-
-1. Install the app on any Jira site that has Jira Service Management.
-2. Open a service space, then **Queues**, then **Dispatch**.
-3. Click **Load demo maintenance data**.
-
-Loading the demo data creates 119 real tickets in that space. **Setup > Reset Dispatch data** removes the Dispatch data. It leaves the Jira tickets as they are.
-
+1. Open a service space, then **Queues**, then **Dispatch**.
+2. Click **Load demo maintenance data**. It creates 119 real tickets in that space. **Setup > Reset Dispatch data** removes the Dispatch data and leaves the tickets.
 ## The problem
 
-Maintenance work orders pile up in a queue, but who can take each one depends on certifications, shifts, sites and deadlines.
-When someone calls in sick or a machine breaks, a manager re-plans by hand and has little time to check the SLA clock.
-Context that matters is also spread out: repair history in old tickets, and a technician's other work in other Jira spaces.
+Who can take a work order depends on certifications, shifts, sites and deadlines. When someone is out or a machine breaks, a manager re-plans by hand with little time to watch the SLA clock. Useful context is also scattered: repair history in old tickets, and a technician's other work in other spaces.
 
 ## What it does
 
-1. **Load or link your data.** Demo data creates the technicians, machines and work orders. Setup links each technician to a real Jira user.
-2. **Plan.** The engine assigns every open work order and shows late jobs before and after, every move, and the reason for it. It shows four plans side by side (balanced, fewest changes, least overtime, best match) with the number of options it checked, and recommends one.
-3. **Ask "what if".** Mark someone out, late or leaving early. Fail a machine. Block a site. Cap a person's jobs. Do it in the UI or in chat with the Rovo agent.
-4. **Compare.** Branch scenarios in a tree and compare them side by side.
-5. **Approve and execute.** You pick a plan and confirm. Dispatch reassigns the tickets in Jira, comments the reason on each one, and creates tickets for simulated breakdowns. Every comment ends with one line that says how many options were checked (see "Evidence on every ticket"). A technician who is not linked to a Jira user gets a comment only: the Jira assignee stays as it was and Dispatch keeps the plan.
-6. **Undo.** One click (or one Rovo request) returns the last applied plan to the previous owners.
-
+1. **Load or link your data.** Demo data creates technicians, machines and work orders. Setup links each technician to a Jira user.
+2. **Plan.** The engine assigns every open work order and shows late jobs before and after, each move and its reason. Four plans (balanced, fewest changes, least overtime, best match) are shown side by side with the options checked, and one is recommended.
+3. **Ask "what if".** Mark someone out, late or leaving early, fail a machine, block a site, cap a person's jobs, in the UI or in chat with the Rovo agent.
+4. **Compare.** Branch scenarios in a tree and compare them.
+5. **Approve and execute.** Dispatch reassigns tickets, comments the reason on each (see "Evidence on every ticket") and creates tickets for simulated breakdowns. A technician without a linked Jira user gets a comment only.
+6. **Undo.** One click (or one Rovo request) returns the last plan to the previous owners.
 ## How it works
 
 ```mermaid
@@ -66,25 +56,24 @@ flowchart LR
 
 ### How Dispatch decides
 
-The engine is plain code with no AI. It always gives the same plan for the same input.
+The engine is plain code with no AI.
 
-- **Hard rules, never broken:** the technician is available, is certified for the machine type, is not blocked from the site, and stays under any job cap. A job nobody may take stays unassigned and is flagged.
-- **Goals:** every plan is made for one goal. Balanced (the default) puts late critical jobs first, then late jobs, unassigned jobs, overtime, experience on the machine, fewer moved jobs and an even workload. The other goals change how much those last items count: **Fewest changes** (touch as few tickets as possible), **Least overtime** (keep everyone close to their normal shift) and **Best match** (give each job to the person with the most experience on that machine). Late and unassigned jobs count the same under every goal, so on-time always comes first.
-- **Search from several starts:** the engine builds a plan from scratch and from today's owners, then improves each one by trying moves and swaps. The plans found for one goal are also tried under the weights of the others, so the plan shown for a goal is the cheapest one it found for that goal.
-- **Options checked:** one option is one candidate change the engine priced: put a job on a technician, move a job, swap two jobs, or ask "what if this other technician did it" for the "why not them" lines. The number is counted inside the engine, not estimated.
-- **Verification:** on sites up to 20,000 (people times open jobs), which includes the demo company, the engine re-checks the final plan: no single job move and no swap of two jobs makes it better. Bigger sites skip this check and say so.
-- **Not claimed:** the engine does not prove that no better plan exists. It reports the best plan it found, checked as above. The AI never changes the rules or the engine's result; a person approves before anything is written to Jira.
+- **Hard rules, never broken:** the technician is available, certified for the machine type, not blocked from the site, and under any job cap. A job nobody may take stays unassigned and is flagged.
+- **Goals:** balanced (default) puts late critical jobs first, then late jobs, unassigned jobs, overtime, experience on the machine, fewer moves and an even workload. **Fewest changes**, **Least overtime** and **Best match** weigh the last items more. Lateness counts the same under every goal, so on-time always comes first.
+- **Several starts:** the engine plans from scratch and from today's owners, then improves each plan with moves and swaps. Plans found for one goal are also tried under the other goals' weights, so each goal gets the cheapest plan found.
+- **Options checked:** one option is one candidate change the engine priced: a job on a technician, a move, a swap, or a "what if this other technician did it" for the "why not them" lines. The engine counts them. It does not estimate.
+- **Verification:** on sites up to 20,000 (people times open jobs), which includes the demo company, the engine re-checks the final plan: no single move and no swap of two jobs makes it better. Bigger sites skip this and say so.
+- **Not claimed:** it does not prove that no better plan exists. It reports the best plan it found. The AI never changes the rules or the result, and a person approves before anything is written to Jira.
 
 ### Evidence on every ticket
 
-Every comment that Dispatch writes when it applies a plan ends with one line, with the real numbers of that plan:
+Every comment Dispatch writes ends with one line holding the real numbers of that plan:
 
-```text
+`	ext
 Plan chosen from 61,105 options checked (goal: Balanced). Verified: no single move or swap makes it better.
-```
+`
 
-The second sentence is left out when the check was not run. The same numbers are stored with the last execution (`goal`, `optionsChecked`, `certificate`), and the UI and Rovo show them.
-
+The "Verified" sentence is left out when the check was not run. The numbers are also stored with the last execution (goal, optionsChecked, certificate) and shown in the UI and in Rovo.
 ## How the sponsor tech is used
 
 | Technology | How Dispatch uses it |
@@ -99,61 +88,46 @@ The second sentence is left out when the check was not run. The same numbers are
 
 ### What Rovo and MCP get back
 
-| Tool | Input | New output |
-|---|---|---|
-| `dispatch-overview` | `space` | `goals` (id, label, one-line description of each goal) and `defaultGoal` (`balanced`). |
-| `dispatch-simulate` | names and times as before, plus `goal` (optional) | `evidence` (`optionsChecked`, `verified`, `goal`) and `choices`: one entry per goal with `label`, `short`, `late`, `criticalLate`, `moved`, `overtimeHours`, `sameAsOther` (the goal that has the identical plan, or null) and `recommended` (true for one). |
-| `dispatch-explain` | `workOrder`, `scenario`, `goal` (optional) | `runnerUp` (second-best technician and how many cost points worse the plan would be with them) and `evidence`. The summary says it in words. |
-| `dispatch-execute` | `scenario`, `goal` (optional) | `goal`, `goalLabel`, `optionsChecked`, `certificate` (true when verified). An unknown goal is refused before anything is written. |
+| Tool | Extra output |
+|---|---|
+| dispatch-overview | goals and defaultGoal |
+| dispatch-simulate (optional goal) | evidence (optionsChecked, erified, goal) and choices, one per goal: label, short, late, criticalLate, moved, overtimeHours, sameAsOther, ecommended |
+| dispatch-explain (optional goal) | unnerUp (second-best technician and the cost difference) and evidence |
+| dispatch-execute (optional goal) | goal, goalLabel, optionsChecked, certificate. An unknown goal is refused before anything is written. |
 
-All outputs stay short: one summary line plus compact fields. The agent is told to present the two to four choices in simple words, recommend the one marked `recommended`, say "N options checked" with the verification in one sentence, ask for approval before Execute, and never call a plan optimal.
-
+Outputs stay short: one summary line plus compact fields. The agent presents two to four choices in simple words, recommends the one marked ecommended, states the options checked and the verification, asks for approval before Execute, and never calls a plan optimal.
 ## Features
 
 - Re-plans all open work orders in one pass, with a reason for every assignment and the next-best alternatives.
-- Four goals (balanced, fewest changes, least overtime, best match) compared side by side, with a recommended one. The goal you choose is the plan that is applied.
-- Evidence: the number of options checked and the verification, in the UI, in Rovo and MCP answers, and on every ticket comment.
-- What-if rules: technician out, arrives late, leaves early, cannot go to a site, job cap, machine fails.
-- Scenario tree: up to 2 levels deep and 3 branches per scenario, with a compare table.
-- Repair history scores per technician and machine. Tickets resolved in Jira are added to the history.
-- Apply with a confirmation step. Undo the last applied plan.
-- Setup tab: link technicians to Jira users, edit certifications, home site and shift length, set machine criticality and site, choose the SLA source, reset.
-- Rovo agent conversation starters, plus times in plain words such as "11:00", "2pm" or "+2h" in the user's timezone.
-- Shows whether Teamwork Graph context is feeding the plan.
-- Stable re-plans: after a plan is executed, solving again right away moves 0 jobs (checked in `test/stable-replan.test.mjs`).
+- Four goals compared side by side. The goal you choose is the plan that is applied.
+- Evidence (options checked, verification) in the UI, in Rovo and MCP answers, and on every ticket comment.
+- What-if rules: technician out, late, leaves early, cannot go to a site, job cap, machine fails. Scenario tree up to 2 levels and 3 branches each, with a compare table.
+- Repair-history scores per technician and machine. Tickets resolved in Jira are added to the history.
+- Confirmation before apply, and Undo.
+- Setup tab: link technicians to Jira users, edit certifications, home site and shift, set machine criticality, choose the SLA source, reset.
+- Times in plain words ("11:00", "2pm", "+2h") in the user's timezone.
+- Stable re-plans: solving again right after a plan is executed moves 0 jobs (	est/stable-replan.test.mjs).
 
 ## Stress test and speed
 
-The **stress test** is in the Dispatch UI (What-if tab). It asks "what if this person is out all day?" for every technician and "what if this machine fails now?" for every machine. The planning engine answers each question in the browser, and each answer is rated safe, watch or danger. The test lists the danger cases and the single points of failure (a certification that too few people hold).
+The **stress test** (What-if tab) asks "what if this person is out all day?" for every technician and "what if this machine fails now?" for every machine. The engine answers each in the browser and rates it safe, watch or danger. It lists the danger cases and the single points of failure (a certification too few people hold).
 
-The same test is a Rovo action and MCP tool, **`dispatch-stress-test`** (agent action name: "Stress test the site"). Ask the agent "What would break if any single technician or machine failed?". It runs every one of those failures through the engine on the server and returns a short answer, not one row per failure:
+The same test is the Rovo action and MCP tool **dispatch-stress-test**. Input: optional space, and optional ddToTree, which adds the worst cases as what-if branches under Today (never over the 3-branch limit, never twice, nothing deleted). Output: scenarios, optionsChecked, safe, watch, danger, the 3 worst failures, singlePointsOfFailure (skills held by one or two people, with names) and 	ree.
 
-| Part | What it holds |
-|---|---|
-| Input `space` | Optional service space key. |
-| Input `addToTree` | Optional true or false. When true, the worst danger cases (then watch cases) are added as what-if branches under Today, never over the 3-branch limit and never twice. Nothing is deleted. If Today is full, the answer says so. |
-| `scenarios`, `optionsChecked` | How many failures were simulated and the real number of options the engine checked. |
-| `safe`, `watch`, `danger` | Counts by verdict. |
-| `worst` | The 3 worst failures: label, kind, verdict, critical and total late jobs after the best plan, unassigned jobs, jobs moved, up to 2 flags. |
-| `singlePointsOfFailure` | Skills that only one or two available people hold, with their names and the number of machines of that type. |
-| `tree` | `added` (labels of the branches added) and an optional `note`. |
+On the demo company it simulates 78 failures in about 3 seconds on the server (4,594,255 options checked in one run). 34 of the 36 "one technician out" days end with no late job. The two exceptions are the two controls engineers, the only people certified for controls (	est/seed-demo.test.mjs).
 
-On the demo company it simulates 78 failures in about 3 seconds on the server (4,594,255 options checked in one run). The agent only reports what the engine returned. It never changes the rules.
-
-On the demo company, 34 of the 36 "one technician out" days still end with no late job. The two exceptions are the two controls engineers: only they are certified for controls, so when one is out, critical controls jobs stay late. A test checks this (`test/seed-demo.test.mjs`).
-
-How fast is the engine? These are real numbers from `node test/perf.mjs --big` (Node 26, one Windows laptop, other programs running; the time is the fastest of four runs and varies by machine, the option counts are exact and the same every run). Each run includes the explanation for every job.
+Real numbers from 
+ode test/perf.mjs --big (Node 26, one Windows laptop, fastest of four runs; times vary by machine, option counts do not). Each run includes the explanation for every job.
 
 | People | Open jobs | Time | Options checked | Search | Verified | Late jobs before -> after |
 |---:|---:|---:|---:|---|---|---|
-| 36 | 120 | 57 ms | 61,105 | exact (the demo company, hero scenario) | yes | 20 -> 0 |
+| 36 | 120 | 57 ms | 61,105 | exact (demo company, hero scenario) | yes | 20 -> 0 |
 | 36 | 120 | 51 ms | 85,009 | exact | yes | 23 -> 0 |
-| 102 | 340 | 119 ms | 176,280 | exact | no (too big for the check) | 67 -> 0 |
-| 300 | 1,000 | 1.4 s | 1,525,690 | exact | no (too big for the check) | 190 -> 0 |
+| 102 | 340 | 119 ms | 176,280 | exact | no (too big) | 67 -> 0 |
+| 300 | 1,000 | 1.4 s | 1,525,690 | exact | no (too big) | 190 -> 0 |
 | 1,002 | 3,340 | 4.2 s | 2,053,121 | repair | no (repair mode) | 637 -> 0 |
 
-The first row is the demo company. The other rows are **generated copies of the small test site** (6 people and 20 jobs per copy, about 5% of the people out), made to measure speed. They are not customer data. The benchmark button in the UI is different: it makes renamed copies of the demo company that is loaded. The engine counts the options it checks (61,105 for the demo company hero scenario) and the app shows that number.
-
+The first row is the demo company. The others are **generated copies of the small test site** (6 people, 20 jobs per copy, about 5% of people out), not customer data. The UI benchmark button makes renamed copies of the loaded demo company instead.
 ## Project structure
 
 | Path | What |
@@ -200,8 +174,7 @@ Then open a service space, then **Queues**, then **Dispatch**, and click **Load 
 **Config**
 
 - `manifest.yml` holds the scopes and modules. Jira scopes: `read:jira-work`, `write:jira-work`, `read:jira-user`, `read:servicedesk-request`, `storage:app`. Teamwork Graph scopes: `read:graph:issue:jira`, `read:graph:user:atlassian`, `read:graph:team:atlassian`.
-- No environment variables or API keys are needed.
-- To use Dispatch with MCP, see Limitations.
+- No environment variables or API keys are needed.
 
 **Test data**
 
@@ -225,16 +198,13 @@ On `localhost` the UI uses a built-in mock of the backend with the demo dataset.
 
 ## Limitations
 
-- Teamwork Graph access is a **Forge Preview** API. If it is unavailable or a scope is missing, Dispatch plans without that context and the UI says so.
-- The MCP tools need a **site admin** to enable them in the Atlassian Rovo MCP server settings.
-- Loading the demo data creates 119 tickets and runs in several steps. If it stops, load again: it continues and creates each ticket once.
-- Demo technicians take the names of the first users of your site. Link them to the right people in Setup before you execute a plan on real tickets. Technicians without a linked Jira user are only commented on: Execute does not change the Jira assignee for them.
-- Outside work from Teamwork Graph is an estimate (0.5 hours per open item, capped at 3 hours), not a measured duration.
+- Teamwork Graph is a **Forge Preview** API. If it is unavailable, Dispatch plans without that context and the UI says so. Its outside work is an estimate (0.5 hours per open item, capped at 3 hours).
+- A site admin must enable the MCP tools in the Atlassian Rovo MCP server settings.
+- Loading the demo creates 119 tickets in several steps. If it stops, load again: it continues and creates each ticket once.
+- Demo technicians take the names of your site's first users. Link them to the right people in Setup before executing on real tickets. Unlinked technicians only get a comment.
 - Scenarios go two levels deep, with at most three branches each.
-- The engine does not prove that no better plan exists. It reports the best plan it found. The check "no single move or swap makes it better" runs only on sites up to 20,000 (people times open jobs). Above that size the engine uses one search start per goal and skips the check, and the UI, Rovo and the ticket comments say so (the "Verified" sentence is left out).
-- For very large sites (from 1,200 open jobs) the engine switches to a faster repair search. In our tests, repair mode found a plan about 7% costlier than the exact search on a mid-size generated site; exact search is used whenever it is fast enough. The demo company always uses the exact search.
-- The larger sizes in the speed table are generated copies of the small test site (6 people, 20 jobs), not customer data. The benchmark button in the UI is different: it makes renamed copies of the demo company that is loaded.
-
+- The engine does not prove that no better plan exists. The "no single move or swap makes it better" check runs only up to 20,000 (people times jobs). Above that, the UI, Rovo and ticket comments say it was skipped.
+- From 1,200 open jobs the engine uses a faster repair search. In our tests it found a plan about 7% costlier than exact search on a mid-size generated site. The demo company always uses exact search.
 ## Next
 
 - Read real durations from time tracking instead of estimates.
