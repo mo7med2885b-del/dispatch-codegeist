@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo.png" alt="Dispatch" width="360"></p>
+
 # Dispatch
 
 > **When a technician is out or a machine fails, Dispatch re-plans every maintenance work order in Jira Service Management, explains each move, and applies the plan after you approve.**

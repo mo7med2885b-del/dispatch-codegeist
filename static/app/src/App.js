@@ -156,6 +156,7 @@ export default function App() {
       <div className="app">
         <Header />
         <div className="onboard card">
+          <div className="onboard-logo"><Logo size={72} /></div>
           <h2>Plan maintenance work in one click</h2>
           <p>When someone is out or a machine fails, Dispatch re-plans every open work order using your team's context (certifications, workload, SLA deadlines, repair history and Teamwork Graph). Then it applies the plan in Jira after you approve.</p>
           <div className="onboard-grid">
@@ -419,9 +420,9 @@ function resultText(x) {
 function Header({ right }) {
   return (
     <div className="header">
-      <div className="brand">
+      <div className="brand" title="Team context in → a decision out → work moves forward.">
         <Logo />
-        <div className="tagline">Team context in → a decision out → work moves forward.</div>
+        <span className="brand-name">Dispatch</span>
       </div>
       {right || null}
     </div>

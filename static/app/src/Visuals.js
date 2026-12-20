@@ -6,14 +6,29 @@ import { VerifiedText, fmtMs } from './DecisionPanel';
 const HOUR = 3600 * 1000;
 const initials = (name) => name.split(/\s+/).map((p) => p[0]).join('').slice(0, 2).toUpperCase();
 
-/** Small brand mark: a route with a decision point. */
-export function Logo() {
+let logoCount = 0;
+
+/** The Dispatch app icon: a start dot, the chosen green route ending in a check mark, two faded alternatives. */
+export function Logo({ size = 36 }) {
+  // Each copy of the icon needs its own gradient id, or two icons on one page would share one.
+  const [gid] = useState(() => `dispatch-logo-bg-${++logoCount}`);
   return (
-    <svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">
-      <rect width="36" height="36" rx="8" fill="var(--c-brand)" />
-      <path d="M8 26 C14 26 14 10 20 10 L28 10" stroke="var(--c-on-brand)" strokeWidth="3" fill="none" strokeLinecap="round" />
-      <path d="M20 10 C24 10 24 26 28 26" stroke="var(--c-on-brand)" strokeWidth="3" fill="none" strokeLinecap="round" opacity="0.55" />
-      <circle cx="8" cy="26" r="3" fill="var(--c-on-brand)" />
+    <svg width={size} height={size} viewBox="0 0 180 180" aria-hidden="true" focusable="false">
+      <defs>
+        <linearGradient id={gid} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#1d4ed8" />
+          <stop offset="1" stopColor="#0b1f4d" />
+        </linearGradient>
+      </defs>
+      <rect width="180" height="180" rx="40" fill={`url(#${gid})`} />
+      <path d="M42 90 C92 90 88 46 138 46" fill="none" stroke="#34d399" strokeWidth="7" strokeLinecap="round" />
+      <path d="M42 90 L138 90" fill="none" stroke="#fff" strokeOpacity=".35" strokeWidth="4" strokeLinecap="round" />
+      <path d="M42 90 C92 90 88 134 138 134" fill="none" stroke="#fff" strokeOpacity=".35" strokeWidth="4" strokeLinecap="round" />
+      <circle cx="138" cy="90" r="9" fill="#0f2a6b" stroke="#fff" strokeOpacity=".5" strokeWidth="3.5" />
+      <circle cx="138" cy="134" r="9" fill="#0f2a6b" stroke="#fff" strokeOpacity=".5" strokeWidth="3.5" />
+      <circle cx="138" cy="46" r="15" fill="#34d399" />
+      <path d="M131 46.5 l5 5 l9 -10" fill="none" stroke="#0b1f4d" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="42" cy="90" r="14" fill="#fff" />
     </svg>
   );
 }
