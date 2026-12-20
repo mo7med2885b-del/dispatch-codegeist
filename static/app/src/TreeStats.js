@@ -72,10 +72,9 @@ export function EngineProof({ node }) {
           <strong><CountUp value={i.value} /></strong> {i.label}{i.hero && <OptionsInfo />}
         </span>
       ))}
-      {ms !== null && <span className="tree-proof-item" aria-hidden="true" title="Measured in this browser"><strong>{fmtMs(ms)}</strong> to solve</span>}
+      {ms !== null && <span className="tree-proof-item" aria-hidden="true" title={`Measured in this browser${extra ? `. ${extra}` : ''}`}><strong>{fmtMs(ms)}</strong></span>}
       <span className="spacer" />
-      {extra && <span className="tree-proof-extra" aria-hidden="true">{extra}</span>}
-      <span className="tree-proof-note" aria-hidden="true">Plain code. Same input, same plan.</span>
+      <span className="tree-proof-note" aria-hidden="true">Same input, same plan.</span>
     </div>
   );
 }

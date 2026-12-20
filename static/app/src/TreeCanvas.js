@@ -176,7 +176,7 @@ export function TreeCanvas({ nodes, selectedId, onSelect }) {
       <div className="tree-head">
         <div>
           <h3>What-if tree</h3>
-          <div className="muted">Each circle is a plan solved by the engine. Pick one to see it; only the one you choose is applied in Jira.</div>
+          <div className="muted" title="Only the one you choose is applied in Jira.">Each circle is a solved plan.</div>
         </div>
       </div>
       <EngineProof node={selectedNode} />
@@ -285,7 +285,7 @@ export function TreeCanvas({ nodes, selectedId, onSelect }) {
       {empty && (
         <div className="tree-empty">
           <strong>No what-ifs yet.</strong>
-          <span>Try "a technician is out" or "a machine fails". The engine solves each one in an instant and shows the result here.</span>
+          <span>Add one to see its plan.</span>
           <button className="btn primary" onClick={focusAddForm}>Add your first what-if</button>
         </div>
       )}

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { prefersReducedMotion } from './TreeCommon';
-import { OptionsInfo } from './Info';
+import { OptionsInfo, InfoTip } from './Info';
 import './stress.css';
 
 const plural = (n, one, many) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many || `${one}s`}`;
@@ -24,8 +24,8 @@ function machineCode(name) {
 export function staysLateText(r) {
   const a = r.metrics.after;
   const parts = [];
-  if (a.criticalLate) parts.push(`${plural(a.criticalLate, 'critical job')} still late even with the best plan`);
-  else if (a.late) parts.push(`${plural(a.late, 'job')} still late even with the best plan`);
+  if (a.criticalLate) parts.push(`${plural(a.criticalLate, 'critical job')} still late`);
+  else if (a.late) parts.push(`${plural(a.late, 'job')} still late`);
   if (a.unassigned) parts.push(`${plural(a.unassigned, 'job')} with nobody to do ${a.unassigned === 1 ? 'it' : 'them'}`);
   if (!parts.length) parts.push(`all jobs on time, but ${plural(r.movedCount, 'job')} must move`);
   return parts.join(', ');
@@ -253,7 +253,7 @@ export function StressPanel({ stress, dataset, api }) {
           <span className="sx-icon"><RadarIcon /></span>
           <div>
             <h2>Stress test</h2>
-            <p>Plain code re-plans the whole day for every failure, one at a time, with every rule respected.</p>
+            <p title="Plain code re-plans the whole day for every failure, one at a time, with every rule respected.">Re-plans the day for every failure.</p>
           </div>
         </div>
         <div className="sx-counters" aria-live="off">
@@ -262,14 +262,14 @@ export function StressPanel({ stress, dataset, api }) {
           <div className="sx-counter"><span className="sx-num">{run ? fmtSeconds(elapsed) : '–'}</span><span className="sx-cap">elapsed</span></div>
         </div>
         <button type="button" className={`sx-run ${run ? '' : 'idle'}`} onClick={start} disabled={running || !scenarios.length}>
-          {running ? 'Running…' : done ? 'Run it again' : 'Run stress test: break everything, one at a time'}
+          {running ? 'Running…' : done ? 'Run it again' : 'Run stress test'}
         </button>
       </div>
       {!folded && <div className="sx-progress" role="progressbar" aria-label="Scenarios done" aria-valuemin={0} aria-valuemax={total} aria-valuenow={doneCount}><i style={{ width: `${pct}%` }} /></div>}
 
       {!folded && <div className="sx-map" ref={mapRef}>
         <HeatRow title="If this person is out" hint={`${techs.length} people`} items={techItems} results={results} selectedId={open && open.id} onOpen={openTileStable} />
-        <HeatRow title="If this machine fails" hint={`${machines.length} machines, grouped by customer site`} items={machItems} results={results} selectedId={open && open.id} onOpen={openTileStable} />
+        <HeatRow title="If this machine fails" hint={`${machines.length} machines`} items={machItems} results={results} selectedId={open && open.id} onOpen={openTileStable} />
         {openResult && <Detail result={openResult} api={api} pos={open} onClose={close} />}
       </div>}
 
@@ -278,7 +278,7 @@ export function StressPanel({ stress, dataset, api }) {
         <span><i className="sx-sw watch" />Watch <b>{counts.watch}</b></span>
         <span><i className="sx-sw danger" />Danger <b>{counts.danger}</b></span>
         <span><i className="sx-sw pending" />Not run <b>{Math.max(0, total - doneCount)}</b></span>
-        <span className="sx-rules">Safe: all jobs on time. Watch: a job is late or many jobs move. Danger: a critical job is late or has nobody. The number on a red tile is the critical jobs still late.</span>
+        <InfoTip title="Safe, watch, danger" label="What do safe, watch and danger mean?"><span className="info-text">Safe: all jobs on time. Watch: a job is late or many jobs move. Danger: a critical job is late or has nobody. The number on a red tile is the critical jobs still late.</span></InfoTip>
       </div>}
 
       {stale && <div className="sx-stale" role="status">The data or today's plan changed since this run. <button type="button" className="sx-link" onClick={start}>Run again</button></div>}
@@ -286,16 +286,16 @@ export function StressPanel({ stress, dataset, api }) {
       {sum && (
         <div className="sx-result">
           <p className="sx-summary" role="status">
-            <strong>{plural(sum.scenarios, 'failure')} simulated</strong>, {sum.totalOptionsChecked.toLocaleString('en-US')} options checked<OptionsInfo /> in {fmtSeconds(run.ms)} (about {perFailure.toLocaleString('en-US')} per failure):
+            <strong>{plural(sum.scenarios, 'failure')} simulated</strong>, {sum.totalOptionsChecked.toLocaleString('en-US')} options checked<OptionsInfo /> in {fmtSeconds(run.ms)}:
             {' '}<span className="t safe">{sum.safe} safe</span>, <span className="t watch">{sum.watch} watch</span>, <span className="t danger">{sum.danger} danger</span>
           </p>
-          <p className="sx-note">Each failure is planned again from scratch with the same engine and rules. The stress test skips the verification pass; the plan on the Plan tab is the one that is verified.</p>
+          <p className="sx-note" title={`Each failure is planned again from scratch with the same engine and rules, about ${perFailure.toLocaleString('en-US')} options per failure.`}>Quick pass: not verified. The Plan tab is.</p>
           {folded && worstOne && <p className="sx-worstline"><strong>Worst:</strong> {worstOne.label}, {staysLateText(worstOne)}.</p>}
           {folded && !worstOne && <p className="sx-allgood">Every failure can be absorbed: no critical job ends up late.</p>}
           <div className="sx-actions"><button type="button" className="sx-btn" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Hide details' : 'Show details and heat map'}</button></div>
           {!folded && (worst.length > 0 ? (
             <>
-              <h3 className="sx-zone">{sum.danger > 0 ? 'Danger zone' : 'Watch list'}<span>the worst failures, even with the best plan</span></h3>
+              <h3 className="sx-zone">{sum.danger > 0 ? 'Danger zone' : 'Watch list'}<span>worst failures</span></h3>
               <ol className="sx-worst">
                 {worst.map((r, i) => (
                   <li key={r.id} className={r.verdict}>

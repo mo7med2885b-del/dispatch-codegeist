@@ -67,11 +67,9 @@ export function SpofCard({ dataset, run }) {
               <PersonIcons count={g.count} tone={tone} />
               <div>
                 <strong>{lead}</strong>
-                <div className="muted">
+                <div className="muted" title="If one is out, critical jobs are at risk. Run the stress test to see how many.">
                   {plural(g.machines, 'machine')} depend on {g.count === 1 ? 'them' : 'this skill'}{g.critical ? ` (${g.critical} critical)` : ''}.
-                  {' '}{ran && out.length > 0
-                    ? out.map(({ t, r }) => `If ${t.name} is out: ${plural(r.metrics.after.criticalLate, 'critical job')} still late.`).join(' ')
-                    : 'If one is out, critical jobs are at risk. Run the stress test to see how many.'}
+                  {ran && out.length > 0 && ' ' + out.map(({ t, r }) => `If ${t.name} is out: ${plural(r.metrics.after.criticalLate, 'critical job')} still late.`).join(' ')}
                 </div>
               </div>
             </li>
@@ -104,7 +102,7 @@ export function ScaleBench({ dataset, now, todayRules }) {
   return (
     <div className="card bench">
       <div className="row"><h3 style={{ margin: 0 }}>How big can it get?</h3><span className="lozenge new">synthetic</span></div>
-      <p className="muted" style={{ margin: '4px 0 10px' }}>Generated copies of this company, not real data. Same engine, solved once in this browser.</p>
+      <p className="muted" style={{ margin: '4px 0 10px' }}>Synthetic copies of this company, solved in this browser.</p>
       <div className="row">
         {[3, 8].map((k) => (
           <button key={k} type="button" className="btn" disabled={!!running} onClick={() => go(k)}>
@@ -112,7 +110,7 @@ export function ScaleBench({ dataset, now, todayRules }) {
           </button>
         ))}
       </div>
-      {running > 0 && <div className="bench-busy" role="status">Solving {running}× ({(dataset.technicians.length * running).toLocaleString('en-US')} people). The page may pause for a moment…</div>}
+      {running > 0 && <div className="bench-busy" role="status">Solving {running}× ({(dataset.technicians.length * running).toLocaleString('en-US')} people)…</div>}
       {error && <div className="banner error" style={{ marginTop: 8 }}>{error}</div>}
       {rows.length > 0 && (
         <table className="bench-table">
@@ -130,8 +128,8 @@ export function ScaleBench({ dataset, now, todayRules }) {
           </tbody>
         </table>
       )}
-      {rows.some((r) => r.ms > 8000) && <p className="muted bench-slow">The biggest run took more than 8 s in this browser. A company this size should be solved on the server, not in the page.</p>}
-      {rows.length > 0 && <p className="muted">Today's rules apply to the first copy only. Times are measured in this browser, one run each.</p>}
+      {rows.some((r) => r.ms > 8000) && <p className="muted bench-slow">The biggest run took over 8 s here. A company this size belongs on a server.</p>}
+      {rows.length > 0 && <p className="muted" title="Today's rules apply to the first copy only.">One run each, in this browser.</p>}
     </div>
   );
 }

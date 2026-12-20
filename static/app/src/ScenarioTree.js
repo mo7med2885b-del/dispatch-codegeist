@@ -13,10 +13,10 @@ export function CompareTable({ nodes, selectedId, onSelect }) {
   return (
     <div className="card">
       <h3>Compare scenarios</h3>
-      <div className="muted" style={{ marginBottom: 8 }}>Each row is the best overall plan the engine found for that scenario.</div>
+      <div className="muted" style={{ marginBottom: 8 }}>Best overall plan for each scenario.</div>
       <div className="table-scroll">
         <table className="grid">
-          <thead><tr><th>Scenario</th><th>Changes</th><th>Late jobs</th><th>Critical late</th><th>Uncovered</th><th>Jobs moved</th><th>Overtime</th><th>Warnings</th><th>Options<OptionsInfo /></th><th title="The engine checked that no single move or swap makes the plan better">Verified</th></tr></thead>
+          <thead><tr><th>Scenario</th><th>Rules</th><th>Late</th><th>Critical</th><th>Uncovered</th><th>Moved</th><th>Overtime</th><th>Warnings</th><th>Options<OptionsInfo /></th><th title="The engine checked that no single move or swap makes the plan better">Verified</th></tr></thead>
           <tbody>
             {nodes.map((n) => (
               <tr
@@ -30,7 +30,7 @@ export function CompareTable({ nodes, selectedId, onSelect }) {
                 <td>
                   <span className={`dot-verdict ${verdictOf(n)}`} aria-hidden="true" />
                   <strong>{'— '.repeat(n.depth)}{n.label}</strong>
-                  {best && n.id === best.id && <span className="lozenge ok" style={{ marginLeft: 6 }}>♛ best what-if</span>}
+                  {best && n.id === best.id && <span className="lozenge ok" style={{ marginLeft: 6 }}>♛ best</span>}
                   {isAi(n) && <span className="lozenge ai" style={{ marginLeft: 6 }}>AI</span>}
                   {isStress(n) && <span className="lozenge high" style={{ marginLeft: 6 }}>⚡ stress</span>}
                 </td>
@@ -86,7 +86,7 @@ export function AddWhatIf({ state, parent, onCreate, busy }) {
   if (blocked) return <p className="muted">{blocked}</p>;
   return (
     <div className="form">
-      <div className="muted">Branches from <strong>{parent.id === 'root' ? 'Today' : parent.label}</strong> ({childCount} of {state.limits.maxChildren} branches used).</div>
+      <div className="muted">From <strong>{parent.id === 'root' ? 'Today' : parent.label}</strong> · {childCount} of {state.limits.maxChildren} branches</div>
       <label className="field">
         <span>What happens?</span>
         <select id="whatif-type" value={type} onChange={(e) => setType(e.target.value)}>
