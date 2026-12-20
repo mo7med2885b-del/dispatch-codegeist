@@ -121,7 +121,7 @@ export default function TechPanel({ tech, baseRules, locations, now, solveRules,
               </div>
               {preview.flags.slice(0, 2).map((f) => <div key={f} className="muted">⚠ {f}</div>)}
             </>
-          ) : <div className="muted">Change an option to preview its effect on the plan.</div>}
+          ) : <div className="muted">Change something to preview the plan.</div>}
         </section>
 
         <div className="drawer-actions">
@@ -157,7 +157,7 @@ export default function TechPanel({ tech, baseRules, locations, now, solveRules,
           {tc && (
             <div className="twg-box">
               <strong>From Teamwork Graph</strong>
-              <div>{tc.outsideOpenItems > 0 ? `${tc.outsideOpenItems} open work items in other spaces (counted in their day)` : 'No open work in other spaces'}</div>
+              <div>{tc.outsideOpenItems > 0 ? `${tc.outsideOpenItems} open items in other spaces` : 'No open work in other spaces'}</div>
               {tc.teams.length > 0 && <div>Teams: {tc.teams.join(', ')}</div>}
             </div>
           )}

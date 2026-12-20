@@ -48,13 +48,13 @@ export default function SetupView({ server, onSaved, notify }) {
         settings: { slaSource },
       });
       await onSaved();
-      notify('success', 'Setup saved. The plan uses the new settings.');
+      notify('success', 'Setup saved.');
     } catch (e) { notify('error', e.message, 0); } finally { if (mounted.current) setSaving(false); }
   };
 
   const reset = async () => {
     setSaving(true);
-    try { await call('resetDemo'); await onSaved(); notify('info', 'Dispatch data removed from this space. The tickets in Jira were not changed.'); } catch (e) { notify('error', e.message, 0); } finally { if (mounted.current) { setSaving(false); setConfirmReset(false); } }
+    try { await call('resetDemo'); await onSaved(); notify('info', 'Dispatch data removed. Jira tickets unchanged.'); } catch (e) { notify('error', e.message, 0); } finally { if (mounted.current) { setSaving(false); setConfirmReset(false); } }
   };
 
   return (
@@ -73,14 +73,14 @@ export default function SetupView({ server, onSaved, notify }) {
           <label className="check-inline"><input type="checkbox" checked={onlyUnlinked} onChange={(e) => setOnlyUnlinked(e.target.checked)} />Not linked only ({techs.filter((t) => !t.accountId).length})</label>
           <input className="input filter" type="search" placeholder="Filter by name" aria-label="Filter technicians by name" value={techFilter} onChange={(e) => setTechFilter(e.target.value)} />
         </div>
-        <div className="muted" style={{ marginBottom: 8 }}>Link each technician to a person on this site so Execute can assign tickets to them. Certifications decide which machines they may work on.</div>
+        <div className="muted" style={{ marginBottom: 8 }} title="Certifications decide which machines each technician may work on.">Link a Jira user so Execute can assign tickets.</div>
         <table className="grid setup-table">
           <thead><tr><th>Technician</th><th>Jira user</th><th>Certified for</th><th>Home site</th><th>Shift</th></tr></thead>
           <tbody>
             {visibleTechs.length === 0 && <tr><td colSpan={5} className="muted">No technician matches this filter.</td></tr>}
             {visibleTechs.map((t) => (
               <tr key={t.id}>
-                <td><strong>{t.name}</strong>{!t.accountId && <div className="muted nowrap" title="Not linked to a Jira user: Execute only adds a comment to this person's tickets">not linked: comment only</div>}</td>
+                <td><strong>{t.name}</strong>{!t.accountId && <div className="muted nowrap" title="Not linked to a Jira user: Execute only adds a comment to this person's tickets">not linked</div>}</td>
                 <td>
                   <select className="input" value={t.accountId || ''} onChange={(e) => setTech(t.id, { accountId: e.target.value || null, name: e.target.value ? ((users || []).find((u) => u.accountId === e.target.value) || {}).displayName || t.name : t.name })}>
                     <option value="">Not linked</option>
@@ -115,7 +115,7 @@ export default function SetupView({ server, onSaved, notify }) {
           <div className="spacer" />
           <input className="input filter" type="search" placeholder="Filter by name or site" aria-label="Filter machines by name or site" value={machineFilter} onChange={(e) => setMachineFilter(e.target.value)} />
         </div>
-        <div className="muted" style={{ marginBottom: 8 }}>Critical machines are always repaired first. Open work orders follow their machine's criticality.</div>
+        <div className="muted" style={{ marginBottom: 8 }}>Critical machines are repaired first.</div>
         <table className="grid setup-table">
           <thead><tr><th>Machine</th><th>Type</th><th>Criticality</th><th>Site</th></tr></thead>
           <tbody>
@@ -148,15 +148,15 @@ export default function SetupView({ server, onSaved, notify }) {
         </div>
         <div className="muted" style={{ marginTop: 8 }}>
           {slaSource === 'jsm'
-            ? `Uses each ticket's running JSM SLA (time to resolution) as its deadline; tickets without a running SLA keep their demo time.${server.sla.fetchedAt ? ` Last read ${fmtDay(server.sla.fetchedAt)}: ${server.sla.found} tickets with a live SLA.` : ''}`
-            : 'Uses the due times created with the demo data, so the demo story is the same on every site.'}
+            ? `Each ticket's running JSM SLA is its deadline; others keep demo times.${server.sla.fetchedAt ? ` ${server.sla.found} live, read ${fmtDay(server.sla.fetchedAt)}.` : ''}`
+            : 'Fixed demo due times, the same on every site.'}
         </div>
       </div>
 
       <div className="card danger-zone">
         <h3>Reset</h3>
         <div className="row">
-          <span className="muted">Remove Dispatch's data (technicians, machines, scenarios) from this space. Tickets in Jira stay as they are.</span>
+          <span className="muted" title="Removes technicians, machines and scenarios from this space.">Removes Dispatch's data. Jira tickets stay as they are.</span>
           <div className="spacer" />
           {confirmReset ? (
             <>
