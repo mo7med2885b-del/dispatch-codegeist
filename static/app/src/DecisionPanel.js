@@ -31,15 +31,11 @@ export function planEvidenceOf(ms, plan) {
 }
 
 /** The sentence after the options number: what the engine checked about the plan(s). */
-export function VerifiedText({ ev, compact }) {
-  if (compact && ev.verified > 0) {
-    return <span className="ev-ok" title="No single move or swap makes the plan better">verified <span className="ev-tick" aria-hidden="true">✓</span> <span className="ev-soft">({n0(ev.checks)} checks)</span></span>;
-  }
-  if (ev.verified === ev.of) {
-    return <span className="ev-ok">verified: no single move or swap makes the plan better <span className="ev-tick" aria-hidden="true">✓</span> <span className="ev-soft">({n0(ev.checks)} checks)</span></span>;
-  }
+export function VerifiedText({ ev }) {
   if (ev.verified > 0) {
-    return <span className="ev-ok">verified for {ev.verified} of {ev.of} plans: no single move or swap makes them better <span className="ev-tick" aria-hidden="true">✓</span> <span className="ev-soft">({n0(ev.checks)} checks)</span></span>;
+    const all = ev.verified === ev.of;
+    const why = all ? 'Verified: no single move or swap makes the plan better' : `Verified for ${ev.verified} of ${ev.of} plans: no single move or swap makes them better`;
+    return <span className="ev-ok" title={`${why} (${n0(ev.checks)} checks).`}>{all ? 'verified' : `verified ${ev.verified} of ${ev.of}`} <span className="ev-tick" aria-hidden="true">✓</span></span>;
   }
   if (ev.skipped === 'repair') return <span className="ev-warn">repair mode: not fully verified</span>;
   if (ev.skipped === 'toobig') return <span className="ev-warn">site too big to verify</span>;
@@ -49,11 +45,11 @@ export function VerifiedText({ ev, compact }) {
 function Evidence({ ev }) {
   return (
     <div className="dp-evidence" role="group" aria-label="Evidence for the choices">
-      <span className="ev-item"><b>{n0(ev.total)}</b> options checked across the four choices<OptionsInfo /></span>
+      <span className="ev-item" title="Total across all the choices. The plan you execute shows its own count."><b>{n0(ev.total)}</b> options checked ({ev.of} plans)<OptionsInfo /></span>
       <i className="sep" aria-hidden="true">·</i>
       <span className="ev-item"><VerifiedText ev={ev} /></span>
       <i className="sep" aria-hidden="true">·</i>
-      <span className="ev-item">solved in <b>{fmtMs(ev.ms)}</b></span>
+      <span className="ev-item" title="Solved in this browser"><b>{fmtMs(ev.ms)}</b></span>
     </div>
   );
 }
@@ -81,6 +77,7 @@ function Card({ o, labelOf, selected, recommended, best, tabIndex, onPick, onKey
       tabIndex={tabIndex}
       ref={cardRef}
       className={`dp-card ${selected ? 'on' : ''}`}
+      title={!o.sameAsOther && h.moved > 0 ? `${h.experienceMatches} of ${h.moved} changes go to someone who has fixed that machine before.` : undefined}
       onClick={() => onPick(o.goal)}
       onKeyDown={onKey}
     >
@@ -100,7 +97,6 @@ function Card({ o, labelOf, selected, recommended, best, tabIndex, onPick, onKey
             <Stat value={hours(h.overtimeHours)} unit=" h" caption="overtime" best={best.overtimeHours} />
           </span>
           {chips.length > 0 && <span className="dp-chips">{chips.map((c) => <span key={c.k} className={`dp-chip ${c.cls}`}>{c.text}</span>)}</span>}
-          {h.moved > 0 && <span className="dp-exp">{h.experienceMatches} of {h.moved} changes go to someone who has fixed that machine before</span>}
         </>
       )}
     </button>
@@ -148,7 +144,7 @@ export default function DecisionPanel({ decision, goal, onPick }) {
     <section className="dp" aria-label="Choose how to plan today">
       <div className="dp-head">
         <h2>Choose how to plan today</h2>
-        <span className="muted">Each choice is a plan the engine found. All of them respect every rule.</span>
+        <span className="muted" title="Each choice is a plan the engine found.">All respect every rule.</span>
       </div>
       <Evidence ev={ev} />
       <div className="dp-nothing">

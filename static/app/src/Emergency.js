@@ -30,7 +30,7 @@ export function EmergencyBar({ dataset, todayRules, onTry, onClear }) {
       </span>
       <div className="emerg-text">
         <strong>{active ? 'The 7 AM emergency is on' : 'A bad morning, ready to try'}</strong>
-        <span>{count} technicians called in sick ({names.join(', ')}) and {m.name} at {m.location} failed.</span>
+        <span>{count} technicians out ({names.join(', ')}). {m.name} at {m.location} down.</span>
       </div>
       <div className="row">
         {!active && <button type="button" className="btn primary" onClick={() => onTry(rules)}>Try the 7 AM emergency</button>}

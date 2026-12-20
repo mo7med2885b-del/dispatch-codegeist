@@ -49,11 +49,9 @@ export function Hero({ plan, outNames, action, evidence, goalLabel, solveMs, onS
   const moves = plan.moves.length;
   const problem = problemSentence(plan.rules || []);
   const n = `${moves} change${moves === 1 ? '' : 's'}`;
-  let answer;
-  if (before.late > 0 && after.late === 0) answer = `Dispatch found a plan that gets every job back on time with ${n}.`;
-  else if (after.late < before.late) answer = `Dispatch found a plan that cuts late jobs from ${before.late} to ${after.late} with ${n}.`;
-  else if (moves === 0) answer = 'On track. No changes needed.';
-  else answer = `Dispatch found a plan with ${n}. ${after.late} job${after.late === 1 ? '' : 's'} can't make the SLA.`;
+  const answer = moves === 0 && after.late === 0
+    ? 'On track. No changes needed.'
+    : `Plan found: ${after.late} late job${after.late === 1 ? '' : 's'}, ${n}.`;
   const context = [
     plan.scenario && plan.scenario.id !== 'root' ? `what-if: ${plan.scenario.label}` : 'Today',
     goalLabel ? `plan: ${goalLabel}` : null,
@@ -74,7 +72,6 @@ export function Hero({ plan, outNames, action, evidence, goalLabel, solveMs, onS
       <div className="hero-text">
         <div className="hero-kicker">{context}</div>
         <h1 className="hero-headline">{problem && <span className="hero-problem">{problem} </span>}{answer}</h1>
-        <div className="muted">Every rule respected: availability, certifications, site limits and job caps.</div>
         <ProofChip evidence={evidence} solveMs={solveMs} onStress={onStress} />
         {action}
       </div>
@@ -134,8 +131,8 @@ export function TeamCards({ technicians, plan, teamContext, rules, chipsFor, onO
               </>
             )}
             {tc && (tc.outsideOpenItems > 0 || tc.teams.length > 0) && (
-              <div className="twg-line" title={tc.sample && tc.sample.length ? `Elsewhere: ${tc.sample.join('; ')}` : ''}>
-                {tc.outsideOpenItems > 0 ? `+${tc.outsideOpenItems} open items in other spaces` : ''}
+              <div className="twg-line" title={tc.outsideOpenItems > 0 ? `${tc.outsideOpenItems} open items in other spaces (Teamwork Graph)${tc.sample && tc.sample.length ? `: ${tc.sample.join('; ')}` : ''}` : ''}>
+                {tc.outsideOpenItems > 0 ? `+${tc.outsideOpenItems} in other spaces` : ''}
                 {tc.outsideOpenItems > 0 && tc.teams.length ? ' · ' : ''}
                 {tc.teams.join(', ')}
               </div>
@@ -147,7 +144,7 @@ export function TeamCards({ technicians, plan, teamContext, rules, chipsFor, onO
     {(hidden > 0 || showAll) && technicians.length > SHOWN + 2 && (
       <div className="team-more">
         <button className="btn" onClick={() => setShowAll(!showAll)}>{showAll ? `Show only the ${SHOWN} busiest` : `Show all ${technicians.length} technicians`}</button>
-        {!showAll && <span className="muted">Showing the {visible.length} busiest and anyone with a change today.</span>}
+        {!showAll && <span className="muted" title="Plus anyone with a change today">Showing the {visible.length} busiest.</span>}
       </div>
     )}
     </>
@@ -221,7 +218,7 @@ export function Timeline({ plan, technicians, outIds, onOpen }) {
         )}
       </div>
       {idleCount > 0 && <button type="button" className="btn subtle" onClick={() => setShowIdle(!showIdle)}>{showIdle ? 'Hide people with no jobs' : `Show ${idleCount} ${idleCount === 1 ? 'person' : 'people'} with no jobs`}</button>}
-      <div className="muted">Blocks are repair jobs in the order each person works them; ticks are SLA deadlines. Hover a block for the reason.</div>
+      <div className="muted">Ticks are SLA deadlines. Hover a block for the reason.</div>
     </div>
   );
 }
@@ -232,11 +229,11 @@ function ProofChip({ evidence, solveMs, onStress }) {
   return (
     <div className="proof-chip">
       {evidence && (
-        <span className="proof-chip-main">
+        <span className="proof-chip-main" title="Every rule respected: availability, certifications, site limits and job caps.">
           <span><b>{evidence.total.toLocaleString('en-US')}</b> options checked<OptionsInfo /></span>
           <i className="sep" aria-hidden="true">·</i>
-          <VerifiedText ev={evidence} compact />
-          {typeof solveMs === 'number' && <><i className="sep" aria-hidden="true">·</i><span>solved in <b>{fmtMs(solveMs)}</b></span></>}
+          <VerifiedText ev={evidence} />
+          {typeof solveMs === 'number' && <><i className="sep" aria-hidden="true">·</i><span title="Solved in this browser"><b>{fmtMs(solveMs)}</b></span></>}
         </span>
       )}
       {onStress && <button type="button" className="link" onClick={onStress}>Stress test every failure →</button>}

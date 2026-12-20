@@ -54,20 +54,19 @@ const dur = (min) => (min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min 
 /** One runner-up in plain words: who, when they would finish compared with the chosen person, and the plan cost. */
 function altText(j, a) {
   let when;
-  if (a.late) when = 'would finish late';
+  if (a.late) when = 'late';
   else {
     const diff = Math.round((Date.parse(a.finish) - Date.parse(j.finish)) / 60000);
-    when = diff === 0 ? 'finishes at the same time' : diff > 0 ? `finishes ${dur(diff)} later` : `finishes ${dur(-diff)} earlier`;
+    when = diff === 0 ? 'same finish' : diff > 0 ? `${dur(diff)} later` : `${dur(-diff)} earlier`;
   }
-  const cost = a.extraCost > 0 ? `+${a.extraCost} cost` : a.extraCost === 0 ? 'same cost' : `${a.extraCost} cost`;
-  return `${a.name}, ${when}, ${cost}`;
+  return `${a.name}, ${when}`;
 }
 
 /** Short evidence line under the reason: how many people could do the job and who came second. */
 function evidenceLine(j, eligible) {
   if (!j.toTechId) return null;
   const parts = [];
-  if (typeof eligible === 'number' && eligible > 0) parts.push(eligible === 1 ? 'The only eligible technician' : `Chosen among ${eligible} eligible technicians`);
+  if (typeof eligible === 'number' && eligible > 0) parts.push(eligible === 1 ? 'Only one eligible' : `Of ${eligible} eligible`);
   const a = j.alternatives && j.alternatives[0];
   if (a) parts.push(`Runner-up: ${altText(j, a)}`);
   return parts.length ? parts.join(' · ') : null;
@@ -87,11 +86,11 @@ export function PlanTable({ plan, technicians, eligibleCount }) {
       <div className="row">
         <h3 style={{ margin: 0 }}>{showAll ? `Full plan (${plan.jobs.length} jobs)` : `Changes (${plan.moves.length})`}</h3>
         <div className="spacer" />
-        <span className="muted">Click a row to see the other choices the engine priced.</span>
+        <span className="muted" title="Click a row to see the other choices the engine priced.">Click a row for alternatives.</span>
         <button className="btn subtle" onClick={() => setShowAll(!showAll)}>{showAll ? 'Show changes only' : 'Show full plan'}</button>
       </div>
       {rows.length === 0 ? (
-        <p className="muted">No changes needed. The current assignments already respect every rule.</p>
+        <p className="muted">No changes needed.</p>
       ) : (
         <div className="table-scroll">
         <table className="grid plan-grid" style={{ marginTop: 8 }}>
@@ -132,7 +131,7 @@ export function PlanTable({ plan, technicians, eligibleCount }) {
                     <tr>
                       <td colSpan={5}>
                         <div className="alts">
-                          <strong>Other choices the engine priced for this job: </strong>
+                          <strong>Other choices: </strong>
                           {j.alternatives.length === 0 ? 'none (no one else is eligible)' : (
                             <ul className="alts-list">
                               {j.alternatives.map((a, i) => (
@@ -143,7 +142,7 @@ export function PlanTable({ plan, technicians, eligibleCount }) {
                               ))}
                             </ul>
                           )}
-                          <div className="muted">Cost is the engine's score for the whole plan (late jobs, overtime, changes, experience). Lower is better; the chosen person gives the lowest.</div>
+                          <div className="muted">Cost is the engine's plan score (late jobs, overtime, changes, experience). Lower is better.</div>
                         </div>
                       </td>
                     </tr>
@@ -158,7 +157,7 @@ export function PlanTable({ plan, technicians, eligibleCount }) {
       {all.length > FIRST && (
         <div className="plan-more">
           <button className="btn" onClick={() => setExpandAll(!expandAll)}>{expandAll ? `Show the first ${FIRST}` : `Show all ${all.length}`}</button>
-          {!expandAll && <span className="muted">Showing {FIRST} of {all.length}, the most urgent first.</span>}
+          {!expandAll && <span className="muted" title="The most urgent first">{FIRST} of {all.length} shown</span>}
         </div>
       )}
     </div>
@@ -169,7 +168,7 @@ export function PlanTable({ plan, technicians, eligibleCount }) {
 export function Flags({ flags }) {
   const [all, setAll] = useState(false);
   if (!flags || !flags.length) return null;
-  const LIMIT = 5; // a big team can produce dozens of notes: show the first few
+  const LIMIT = 3; // a big team can produce dozens of notes: show the first few
   const shown = all ? flags : flags.slice(0, LIMIT);
   return (
     <div className="banner warning">
@@ -201,13 +200,12 @@ export function ExecuteBar({ plan, technicians, onExecute, onSetup, busy, goal, 
   const [confirming, setConfirming] = useState(false);
   const sum = executeSummary(plan, technicians);
   const changes = sum.total;
-  if (!changes) return <div className="execute-inline"><span className="muted">Nothing to apply: the current assignments already fit every rule.</span></div>;
+  if (!changes) return <div className="execute-inline"><span className="muted">Nothing to apply.</span></div>;
   return (
     <div className="execute-inline">
-      <button className="btn primary lg" onClick={() => setConfirming(true)} disabled={busy}>
+      <button className="btn primary lg" onClick={() => setConfirming(true)} disabled={busy} title="Reassigns tickets and comments the reason on each. You approve first.">
         {busy && <span className="spinner" />}Execute {changes} change{changes === 1 ? '' : 's'} in Jira
       </button>
-      <span className="muted">Reassigns tickets and comments the reason on each. You approve first.</span>
       {confirming && (
         <ConfirmDialog
           plan={plan}
@@ -258,8 +256,8 @@ function ConfirmDialog({ plan, sum, goal, evidence, busy, onSetup, onCancel, onA
         </dl>
         {sum.commentedOnly > 0 && (
           <p className="muted modal-note">
-            {sum.commentedOnly} ticket{sum.commentedOnly === 1 ? ' goes' : 's go'} to {sum.unlinked.length} technician{sum.unlinked.length === 1 ? '' : 's'} with no linked Jira user ({names}): only a comment is added, the assignee stays the same.{' '}
-            {onSetup && <button type="button" className="link" onClick={onSetup}>Link them in Setup</button>}
+            {sum.commentedOnly} ticket{sum.commentedOnly === 1 ? ' goes' : 's go'} to unlinked technicians ({names}): comment only, assignee unchanged.{' '}
+            {onSetup && <button type="button" className="link" onClick={onSetup}>Link in Setup</button>}
           </p>
         )}
         <div className="modal-actions">

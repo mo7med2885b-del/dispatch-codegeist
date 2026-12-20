@@ -107,7 +107,7 @@ export default function App() {
     return (
       <div className="app"><Header />
         <div className="banner error row" role="alert">
-          <span>Dispatch could not load: {fatal}</span>
+          <span>Could not load: {fatal}</span>
           <div className="spacer" />
           <button className="btn" onClick={() => { setFatal(null); load().catch((e) => setFatal(e.message)); }}>Try again</button>
         </div>
@@ -158,11 +158,11 @@ export default function App() {
         <div className="onboard card">
           <div className="onboard-logo"><Logo size={72} /></div>
           <h2>Plan maintenance work in one click</h2>
-          <p>When someone is out or a machine fails, Dispatch re-plans every open work order using your team's context (certifications, workload, SLA deadlines, repair history and Teamwork Graph). Then it applies the plan in Jira after you approve.</p>
+          <p>When someone is out or a machine fails, Dispatch re-plans every open work order from your team's context in Teamwork Graph, then applies the plan in Jira after you approve.</p>
           <div className="onboard-grid">
-            <div><strong>~120</strong><span>work orders created as tickets in this space</span></div>
-            <div><strong>36</strong><span>technicians, linked to people on this site where possible</span></div>
-            <div><strong>42</strong><span>machines at 12 customer sites, with repair history</span></div>
+            <div><strong>~120</strong><span>work orders, as Jira tickets</span></div>
+            <div><strong>36</strong><span>technicians</span></div>
+            <div><strong>42</strong><span>machines at 12 sites</span></div>
           </div>
           {(busy || prog) && (
             <div className="seed-progress" role="progressbar" aria-valuemin={0} aria-valuemax={prog ? prog.total : 100} aria-valuenow={prog ? prog.created : 0}>
@@ -175,7 +175,7 @@ export default function App() {
           <button className="btn primary lg" disabled={busy} onClick={seed}>
             {busy && <span className="spinner" />}{busy ? 'Creating work orders…' : resume ? 'Continue loading demo data' : 'Load demo maintenance data'}
           </button>
-          {busy && <div className="muted" style={{ marginTop: 10 }}>This creates real tickets in Jira, in a few steps. Keep this page open.</div>}
+          {busy && <div className="muted" style={{ marginTop: 10 }}>Creating real Jira tickets. Keep this page open.</div>}
         </div>
         <Toast toast={toast} onClose={() => setToast(null)} />
       </div>
@@ -299,7 +299,7 @@ export default function App() {
             {server.lastExecution.undoneAt ? 'Undone: ' : 'Last applied: '}
             <strong>{server.lastExecution.scenario}</strong>{server.lastExecution.goal ? ` (${goalWord(server.lastExecution.goal)})` : ''}, {fmtDay(server.lastExecution.undoneAt || server.lastExecution.at)}.
             {!server.lastExecution.undoneAt && ` Late jobs ${server.lastExecution.lateBefore} → ${server.lastExecution.lateAfter}, ${resultText(server.lastExecution)}.`}
-            {!server.lastExecution.undoneAt && typeof server.lastExecution.optionsChecked === 'number' && ` ${server.lastExecution.optionsChecked.toLocaleString('en-US')} options checked${server.lastExecution.certificate ? ', verified: no single move or swap makes it better' : ''}.`}
+            {!server.lastExecution.undoneAt && typeof server.lastExecution.optionsChecked === 'number' && ` ${server.lastExecution.optionsChecked.toLocaleString('en-US')} options checked${server.lastExecution.certificate ? ', verified ✓' : ''}.`}
           </span>
           <div className="spacer" />
           {server.lastExecution.undoable && (confirmUndo ? (
@@ -335,7 +335,7 @@ export default function App() {
           <Flags flags={plan.flags} />
           <div className="section-head">
             <h3>Team today</h3>
-            <span className="muted">Click a person to set when they're in, where they can go, and a job limit. The plan updates instantly.</span>
+            <span className="muted" title="Set when they are in, where they can go, and a job limit. The plan updates instantly.">Click a person to edit their day.</span>
           </div>
           <TeamCards technicians={dataset.technicians} plan={plan} teamContext={server.teamContext} rules={planRules} chipsFor={(rules, id) => personChips(rules, id, fmt)} onOpen={setPanelTech} />
           <Timeline plan={plan} technicians={dataset.technicians} outIds={outIds} onOpen={setPanelTech} />
@@ -354,7 +354,7 @@ export default function App() {
             <div>
               <div className="card">
                 <div className="row"><h3 style={{ margin: 0 }}>{selected.label}</h3><div className="spacer" />{selected.createdBy === 'rovo' && <span className="lozenge ai">Rovo</span>}</div>
-                <div className="muted">{selected.id === 'root' ? "Today, including the real-world changes set on the Plan tab." : `Created by ${selected.createdBy === 'rovo' ? 'Rovo' : 'you'}`}</div>
+                <div className="muted">{selected.id === 'root' ? "With the changes set on the Plan tab." : `Created by ${selected.createdBy === 'rovo' ? 'Rovo' : 'you'}`}</div>
                 {selected.ruleLabels.length > 0 && <ul className="flags" style={{ marginTop: 8 }}>{selected.ruleLabels.map((l) => <li key={l}>{l}</li>)}</ul>}
                 <div className="mini-stats">
                   <div><span>Late</span><strong className={selected.metrics.after.late ? 'bad' : 'good'}>{selected.metrics.before.late} → {selected.metrics.after.late}</strong></div>
@@ -469,15 +469,15 @@ function TeamView({ dataset, historyCount }) {
   return (
     <div className="card">
       <h3>Experience on each machine type</h3>
-      <div className="muted" style={{ marginBottom: 12 }}>
-        Learned from {historyCount} past repairs, and every completed work order adds to it. Dispatch uses this to match each job to people who know that machine.
+      <div className="muted" style={{ marginBottom: 12 }} title="Every completed work order adds to it.">
+        From {historyCount} past repairs. Used to match jobs to people who know the machine.
       </div>
       <table className="grid exp">
         <thead><tr><th>Technician</th><th>Home site</th>{types.map((t) => <th key={t}>{t}</th>)}</tr></thead>
         <tbody>
           {dataset.technicians.map((t) => (
             <tr key={t.id}>
-              <td><strong>{t.name}</strong>{!t.accountId && <div className="muted">demo person</div>}</td>
+              <td title={t.accountId ? undefined : 'Demo person, not linked to a Jira user'}><strong>{t.name}</strong></td>
               <td>{t.location}</td>
               {types.map((type) => {
                 const c = count(t.id, type);

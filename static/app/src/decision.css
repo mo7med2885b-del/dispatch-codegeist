@@ -25,7 +25,7 @@
 .dp-nothing strong { color: var(--c-danger); }
 .dp-nothing-tag { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; padding: 2px 8px; border-radius: 4px; background: var(--c-neutral-bg); color: var(--c-subtle); }
 .dp-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
-.dp-card { display: grid; align-content: start; gap: 10px; text-align: left; padding: 16px; border-radius: 12px; border: 1px solid var(--c-border); background: var(--c-surface); color: var(--c-text); font: inherit; cursor: pointer; transition: border-color .15s, box-shadow .15s, background .15s; min-height: 210px; }
+.dp-card { display: grid; align-content: start; gap: 10px; text-align: left; padding: 16px; border-radius: 12px; border: 1px solid var(--c-border); background: var(--c-surface); color: var(--c-text); font: inherit; cursor: pointer; transition: border-color .15s, box-shadow .15s, background .15s; min-height: 170px; }
 .dp-card:hover { border-color: var(--c-selected-border); }
 .dp-card:focus-visible { outline: 2px solid var(--c-brand); outline-offset: 2px; }
 .dp-card.on { border-color: var(--c-selected-border); box-shadow: inset 0 0 0 1px var(--c-selected-border), 0 2px 8px rgba(9, 30, 66, 0.12); background: var(--c-selected); }
@@ -83,7 +83,7 @@
 .app .tree-layout > div:last-child .card { padding: 16px; margin-bottom: 12px; }
 .app .tree-layout > div:last-child .card:last-child { margin-bottom: 0; }
 .app .hero { border-radius: 12px; margin-bottom: 24px; padding: 24px; }
-.app .hero-headline { min-height: 2.6em; }
+.app .hero-headline { min-height: 1.3em; }
 .app .team-grid { margin-bottom: 24px; }
 .app .section-head { margin: 8px 0 12px; }
 .app .section-head h3 { font-size: 18px; font-weight: 700; }
