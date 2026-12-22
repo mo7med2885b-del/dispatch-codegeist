@@ -18,6 +18,20 @@ Install Dispatch on any Jira site with Jira Service Management: [install link](h
 
 1. Open a service space, then **Queues**, then **Dispatch**.
 2. Click **Load demo maintenance data**. It creates 119 real tickets in that space. **Setup > Reset Dispatch data** removes the Dispatch data and leaves the tickets.
+## Demo video
+
+[![Watch the Dispatch demo](https://img.youtube.com/vi/cH9hJ58gUd0/maxresdefault.jpg)](https://www.youtube.com/watch?v=cH9hJ58gUd0)
+
+## Screenshots
+
+Real app screens with demo data.
+
+| Four plans side by side | A reason for every move |
+|---|---|
+| ![Four plans](assets/screenshots/plans.png) | ![Changes with reasons](assets/screenshots/reasons.png) |
+| **Stress test** | **Rovo agent** |
+| ![Stress test](assets/screenshots/stress-test.png) | ![Rovo agent answer](assets/screenshots/rovo.png) |
+
 ## The problem
 
 Who can take a work order depends on certifications, shifts, sites and deadlines. When someone is out or a machine breaks, a manager re-plans by hand with little time to watch the SLA clock. Useful context is also scattered: repair history in old tickets, and a technician's other work in other spaces.
